@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.0.2)
-project(depth_pro2_ros)
+project(drip_preprocessing)
 
 set(CMAKE_CXX_STANDARD 17)  # ONNX Runtime 1.22's headers
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -7,7 +7,7 @@ if(NOT CMAKE_BUILD_TYPE)
   set(CMAKE_BUILD_TYPE Release)
 endif()
 
-find_package(catkin REQUIRED COMPONENTS roscpp sensor_msgs cv_bridge image_transport)
+find_package(catkin REQUIRED COMPONENTS roscpp sensor_msgs geometry_msgs cv_bridge image_transport tf2 tf2_ros)
 find_package(OpenCV REQUIRED COMPONENTS core)
 
 # ONNX Runtime's C++ library (GPU build): -DONNXRUNTIME_ROOTDIR=<its folder, with include/ and lib/>
@@ -23,5 +23,5 @@ set(ONNXRUNTIME_LIB "${ONNXRUNTIME_ROOTDIR}/lib/libonnxruntime.so")
 catkin_package()
 
 include_directories(${catkin_INCLUDE_DIRS} ${OpenCV_INCLUDE_DIRS} ${ONNXRUNTIME_ROOTDIR}/include)
-add_executable(depth_pro2_node src/depth_pro2_node.cpp)
-target_link_libraries(depth_pro2_node ${catkin_LIBRARIES} ${OpenCV_LIBS} ${ONNXRUNTIME_LIB})
+add_executable(mono_depth_node src/mono_depth_node.cpp)
+target_link_libraries(mono_depth_node ${catkin_LIBRARIES} ${OpenCV_LIBS} ${ONNXRUNTIME_LIB})

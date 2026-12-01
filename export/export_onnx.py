@@ -1,23 +1,29 @@
 #!/usr/bin/env python3
-"""Depth Pro 2 (PyTorch) to ONNX, and the check of the ONNX files against PyTorch on real frames, as export.yaml says:
+"""Monocular depth models (PyTorch) to ONNX for drip_preprocessing's mono_depth_node, and the check of the ONNX files
+against PyTorch on real frames, as export.yaml says:
 
-  source   a checkout of Apple's repository at the pinned commit (source.dir): the package and demo/export/stream.py
-           (Apple's streaming step, which the stream variants wrap); export and verify import both from it
-  export   one ONNX file per model and variant into out_dir (a file already there is kept unless overwrite): single (one frame per call) or a stream of window frames
-           (Depth Pro 2's unbuffered mode, its caches as inputs and outputs)
+  source   clones each family's repository at its pinned commit (sources.<family>.dir); export and verify import
+           the families' code from these checkouts
+  export   one ONNX file per entry of models: <out_dir>/<family>/<type>.onnx, plus the family's licence file and
+           its notice (notices/<family>.md as README.md); a file already there is kept unless overwrite. Upload the
+           <out_dir>/<family>/ folders to the cloud storage (README: Models)
   verify   ONNX Runtime (CPU) vs PyTorch (float32, on the export device) on consecutive frames of a ROS 1 bag
 
   venv/bin/python export_onnx.py --config export.yaml [--dry-run] [source|export|verify ...]   (no step: all, in order)
 
-Runs on this laptop in export/venv (requirements.txt: torch, Depth Pro 2, onnx, onnxruntime, rosbags). The ONNX
-files need only ONNX Runtime: the Jackal laptop's C++ node runs them.
-
-The ONNX graph: input image, uint8 (1, H, W, 3) RGB, normalised inside; output inverse_depth, float32 (1, H, W);
-depth [m] = fx / (W * inverse_depth). A stream also takes its caches, float32, zeros at the start, and returns them
-updated as <name>_out, for the next frame. The metadata (depth_pro2.*) says which.
+The ONNX contract (every family; families/*.py wrap each model to it):
+  input   image        uint8 (1, H, W, 3) RGB; normalisation and any resizing are inside the graph
+  input   intrinsics   float32 (1, 3, 3), the camera matrix K of image (only models that use the camera)
+  inputs  <caches>     float32, a stream's state: zeros at the start, then the previous frame's <cache>_out
+  output  depth        float32 (1, H, W): metres along the optical axis (mono_depth.metric = 1), or relative depth,
+                       proportional to it (mono_depth.metric = 0; the node scales it from the floor)
+Metadata mono_depth.*: model, height, width, metric, window, caches, source, license.
 """
 import argparse
+import importlib
 import os
+import shutil
+import subprocess
 import sys
 import time
 
@@ -25,7 +31,8 @@ import numpy as np
 import yaml
 
 STEPS = ("source", "export", "verify")
-MODELS = ("depthpro2-s", "depthpro2-b", "depthpro2-l", "depthpro2-h")
+FAMILIES = {"depth_pro_2": "families.depth_pro_2", "uniDepth": "families.unidepth",
+            "depthAnything_v3": "families.depth_anything_v3"}
 
 
 def log(msg):
@@ -37,36 +44,63 @@ def fail(msg):
     sys.exit(1)
 
 
+def family(name):
+    return importlib.import_module(FAMILIES[name])
+
+
+# --------------------------------------------------------------------------------------------------------- config
 def load_config(path):
     with open(path) as f:
         cfg = yaml.safe_load(f)
-    keys = ("source", "models", "device", "height", "width", "opset", "out_dir", "overwrite", "variants", "verify")
+    keys = ("height", "width", "opset", "device", "out_dir", "notices", "overwrite", "sources", "models", "verify")
     missing = [k for k in keys if k not in cfg]
     if missing:
         fail(f"{path}: missing keys {missing}")
-    if not cfg["models"] or any(m not in MODELS for m in cfg["models"]):
-        fail(f"{path}: models must list some of {', '.join(MODELS)}, got {cfg['models']}")
     if cfg["device"] not in ("auto", "cuda", "cpu"):
         fail(f"{path}: device must be auto, cuda or cpu, got {cfg['device']!r}")
     if not isinstance(cfg["overwrite"], bool):
         fail(f"{path}: overwrite must be true or false")
-    for v in cfg["variants"]:
-        if set(v) != {"name", "window"} or not (isinstance(v["window"], int) and v["window"] >= 1):
-            fail(f"{path}: a variant needs name and window (an integer >= 1): {v}")
-    vkeys = ("bag", "topic", "start", "frames", "tolerance")
+    root = os.path.dirname(os.path.abspath(path))
+    for name, s in cfg["sources"].items():
+        if name not in FAMILIES or set(s) != {"url", "commit", "dir"}:
+            fail(f"{path}: sources.{name}: a family of {', '.join(FAMILIES)} with url, commit and dir")
+        s["dir"] = os.path.normpath(os.path.join(root, s["dir"]))
+    for entry in cfg["models"]:
+        name = entry.get("family")
+        if name not in cfg["sources"]:
+            fail(f"{path}: models entry {entry}: family must be one of the sources ({', '.join(cfg['sources'])})")
+        want = {"family", "type", *family_keys(name)}
+        if set(entry) != want:
+            fail(f"{path}: models entry {entry}: needs exactly {', '.join(sorted(want))}")
+    vkeys = ("bag", "image_topic", "camera_info_topic", "start", "frames", "tolerance")
     if any(k not in cfg["verify"] for k in vkeys):
         fail(f"{path}: verify needs {', '.join(vkeys)}")
-    if set(cfg["source"]) != {"url", "commit", "dir"}:
-        fail(f"{path}: source needs url, commit and dir")
-    root = os.path.dirname(os.path.abspath(path))
     cfg["out_dir"] = os.path.normpath(os.path.join(root, cfg["out_dir"]))
-    cfg["source"]["dir"] = os.path.normpath(os.path.join(root, cfg["source"]["dir"]))
+    cfg["notices"] = os.path.normpath(os.path.join(root, cfg["notices"]))
+    for name in {e["family"] for e in cfg["models"]}:
+        if not os.path.isfile(os.path.join(cfg["notices"], name + ".md")):
+            fail(f"{path}: no notice {cfg['notices']}/{name}.md (copied as README.md next to the family's files)")
     return cfg
 
 
+def family_keys(name):
+    """A family's entry keys, read without importing its model code."""
+    import ast
+
+    path = os.path.join(os.path.dirname(os.path.abspath(__file__)), *FAMILIES[name].split(".")) + ".py"
+    for node in ast.parse(open(path).read()).body:
+        if isinstance(node, ast.Assign) and getattr(node.targets[0], "id", "") == "ENTRY_KEYS":
+            return ast.literal_eval(node.value)
+    fail(f"{path}: no ENTRY_KEYS")
+
+
+def onnx_path(cfg, entry):
+    return os.path.join(cfg["out_dir"], entry["family"], entry["type"] + ".onnx")
+
+
+# --------------------------------------------------------------------------------------------------------- source
 def run(cmd, dry):
     import shlex
-    import subprocess
 
     print("\033[2m+ " + " ".join(shlex.quote(c) for c in cmd) + "\033[0m", flush=True)
     if not dry and subprocess.run(cmd).returncode != 0:
@@ -74,44 +108,34 @@ def run(cmd, dry):
 
 
 def source(cfg, dry):
-    """Clone Apple's repository and check out the pinned commit."""
-    import subprocess
-
-    s = cfg["source"]
-    if not os.path.isdir(os.path.join(s["dir"], ".git")):
-        run(["git", "clone", "--quiet", s["url"], s["dir"]], dry)
-    run(["git", "-C", s["dir"], "checkout", "--quiet", s["commit"]], dry)
-    if not dry:
-        head = subprocess.run(["git", "-C", s["dir"], "rev-parse", "HEAD"], stdout=subprocess.PIPE,
-                              universal_newlines=True).stdout.strip()
-        if head != s["commit"]:
-            fail(f"{s['dir']} is at {head}, not {s['commit']}")
-        log(f"{s['dir']} at {head[:7]}")
+    for name, s in cfg["sources"].items():
+        if not os.path.isdir(os.path.join(s["dir"], ".git")):
+            run(["git", "clone", "--quiet", s["url"], s["dir"]], dry)
+        run(["git", "-C", s["dir"], "checkout", "--quiet", s["commit"]], dry)
+        if not dry:
+            head = subprocess.run(["git", "-C", s["dir"], "rev-parse", "HEAD"], stdout=subprocess.PIPE,
+                                  universal_newlines=True).stdout.strip()
+            if head != s["commit"]:
+                fail(f"{s['dir']} is at {head}, not {s['commit']}")
+            log(f"{name}: {s['dir']} at {head[:7]}")
 
 
-def use_source(cfg):
-    """Import depth_pro_2 and demo.export.stream from the checkout (source step), before anything else."""
-    d = cfg["source"]["dir"]
-    if not os.path.isfile(os.path.join(d, "demo", "export", "stream.py")):
-        fail(f"no checkout at {d}: run the source step first")
-    if "depth_pro_2" in sys.modules:
-        fail("depth_pro_2 was imported before use_source")
-    sys.path[:0] = [os.path.join(d, "src"), d]
+def use_sources(cfg):
+    """Import every family's code from its checkout (the source step), once."""
+    if getattr(use_sources, "done", False):
+        return
+    for name, s in cfg["sources"].items():
+        if not os.path.isdir(s["dir"]):
+            fail(f"no checkout at {s['dir']}: run the source step first")
+        sys.path[:0] = family(name).sys_paths(s["dir"])
+    use_sources.done = True
 
 
-def onnx_path(cfg, variant):
-    return os.path.join(cfg["out_dir"], f"{cfg['model']}_{cfg['height']}x{cfg['width']}_{variant['name']}.onnx")
-
-
-# --------------------------------------------------------------------------------------------------------- models
 _DEVICE = []
 
 
 def torch_device(cfg):
-    """The device the PyTorch model runs on: the GPU when device is auto and torch sees one, else the CPU.
-
-    On the GPU, TF32 is switched off: the model runs in exact float32, like ONNX Runtime on the CPU in verify.
-    """
+    """The GPU when device is auto (or cuda) and torch sees one, else the CPU. TF32 off: exact float32."""
     import torch
 
     if not _DEVICE:
@@ -124,144 +148,70 @@ def torch_device(cfg):
             torch.backends.cudnn.allow_tf32 = False
             log(f"PyTorch on the GPU: {torch.cuda.get_device_name()} (torch {torch.__version__}, float32, TF32 off)")
         else:
-            log(f"PyTorch on the CPU (torch {torch.__version__}"
-                + (", no CUDA GPU seen)" if cfg["device"] == "auto" else ")"))
+            log(f"PyTorch on the CPU (torch {torch.__version__})")
         _DEVICE.append(device)
     return _DEVICE[0]
 
 
-def load_model(cfg):
-    """Depth Pro 2 in float32 on torch_device, without the focal-length estimator (fx comes from camera_info)."""
-    import dataclasses
-
-    import torch
-    from depth_pro_2 import PRESETS, create_model_and_transforms
-
-    preset = dataclasses.replace(PRESETS[cfg["model"]], fov_checkpoint_uri=None)
-    return create_model_and_transforms(preset, device=torch_device(cfg), precision=torch.float32)
+_HANDLES = {}
 
 
-def wrappers():
-    """The two exported modules, defined here so that torch is imported only when needed."""
-    import torch
-    from torch import nn
-    from torch.nn import functional as F
-    from depth_pro_2.model import INPUT_MULTIPLE
-
-    from demo.export.stream import EMPTY_SLOT_LOGIT, CausalStep, normalize
-
-    def unit_rgb(image):
-        """uint8 (1, H, W, 3) -> float (1, 3, H, W) in [0, 1]."""
-        return image.permute(0, 3, 1, 2).to(torch.float32) / 255.0
-
-    class SingleFrame(nn.Module):
-        """One frame: DepthPro2.forward on the normalised, padded image."""
-
-        def __init__(self, model, height, width):
-            super().__init__()
-            self.model, self.height, self.width = model, height, width
-            self.pad = (0, -width % INPUT_MULTIPLE, 0, -height % INPUT_MULTIPLE)
-
-        def forward(self, image):
-            x = normalize(unit_rgb(image))
-            if any(self.pad):
-                x = F.pad(x, self.pad, mode="replicate")
-            return self.model(x)[:, 0, : self.height, : self.width]
-
-    class StreamStep(CausalStep):
-        """Apple's CausalStep (demo/export/stream.py), its cache buffers turned into inputs and outputs."""
-
-        def __init__(self, model, window, height, width):
-            super().__init__(model, window, height, width)
-            self.cache_shapes = {name: tuple(getattr(self, name).shape) for name in self.cache_names}
-            for name in self.cache_names:  # not in the graph: they come in as inputs
-                delattr(self, name)
-            self._in, self._out = {}, {}
-
-        def forward(self, image, *caches):
-            self._in, self._out = dict(zip(self.cache_names, caches)), {}
-            inverse_depth = super().forward(unit_rgb(image))
-            return (inverse_depth, *(self._out[name] for name in self.cache_names))
-
-        def _push(self, name, latest, dim=0):
-            cache = self._in[name]
-            size = latest.shape[dim]
-            updated = torch.cat([cache.narrow(dim, size, cache.shape[dim] - size), latest], dim=dim)
-            self._out[name] = updated
-            return updated
-
-        def _advance(self):
-            filled_in = self._in["filled"]
-            filled = self._push("filled", filled_in.new_ones((1, filled_in.shape[1])))[:, 0]
-            empty_slots = ((1 - filled) * EMPTY_SLOT_LOGIT)[:, None].expand(-1, self.num_patches)
-            prefix_rows = filled.new_zeros(self.model.encoder.num_prefix_tokens)
-            mask = torch.cat([prefix_rows, empty_slots.flatten()])[None]
-            return (filled / filled.sum()).view(-1, 1, 1), mask
-
-    return SingleFrame, StreamStep
-
-
-def build(cfg, variant, model):
-    """The module to export, its example inputs and the input/output names."""
-    import torch
-
-    SingleFrame, StreamStep = wrappers()
-    h, w = cfg["height"], cfg["width"]
-    device = next(model.parameters()).device
-    image = torch.zeros((1, h, w, 3), dtype=torch.uint8, device=device)
-    if variant["window"] == 1:
-        return SingleFrame(model, h, w).eval(), (image,), ["image"], ["inverse_depth"]
-    step = StreamStep(model, variant["window"], h, w).eval()
-    caches = tuple(torch.zeros(step.cache_shapes[n], device=device) for n in step.cache_names)
-    return (step, (image, *caches), ["image", *step.cache_names],
-            ["inverse_depth", *(n + "_out" for n in step.cache_names)])
+def handle_for(cfg, entry):
+    """The family's loaded PyTorch model, shared by the entries that differ only in type and window."""
+    key = (entry["family"], tuple(sorted((k, v) for k, v in entry.items() if k not in ("type", "window"))))
+    if key not in _HANDLES:
+        log(f"{entry['family']}: loading {dict(key[1])}")
+        _HANDLES[key] = family(entry["family"]).load(entry, torch_device(cfg),
+                                                     cfg["sources"][entry["family"]]["dir"])
+    return _HANDLES[key]
 
 
 # --------------------------------------------------------------------------------------------------------- export
 def export(cfg, dry):
-    """One model's variants; a file already there is kept unless overwrite is true."""
-    if not dry and "depth_pro_2" not in sys.modules:
-        use_source(cfg)
     if not dry:
-        os.makedirs(cfg["out_dir"], exist_ok=True)
-    model = None
-    for variant in cfg["variants"]:
-        path = onnx_path(cfg, variant)
+        use_sources(cfg)
+    for entry in cfg["models"]:
+        path = onnx_path(cfg, entry)
         if os.path.isfile(path) and not cfg["overwrite"]:
-            log(f"{cfg['model']} {variant['name']}: {path} is there, kept (overwrite: false)")
+            log(f"{entry['family']}/{entry['type']}: {path} is there, kept (overwrite: false)")
             continue
-        log(f"{cfg['model']} {variant['name']} (window {variant['window']}) -> {path}")
+        log(f"{entry['family']}/{entry['type']} -> {path}")
         if dry:
             continue
         import torch
 
-        if model is None:
-            model = load_model(cfg)[0]
-        module, args, inputs, outputs = build(cfg, variant, model)
+        fam = family(entry["family"])
+        module, args, inputs, outputs = fam.build(handle_for(cfg, entry), entry, cfg["height"], cfg["width"])
+        os.makedirs(os.path.dirname(path), exist_ok=True)
         start = time.perf_counter()
         with torch.no_grad():
             program = torch.onnx.export(module, args, dynamo=True, opset_version=cfg["opset"],
                                         input_names=inputs, output_names=outputs)
         program.save(path, external_data=False)
-        add_metadata(path, cfg, variant, inputs)
-        log(f"  {os.path.getsize(path) / 2**20:.0f} MB in {time.perf_counter() - start:.0f} s; "
-            f"{len(inputs)} inputs, {len(outputs)} outputs")
+        add_metadata(path, cfg, entry, inputs)
+        licence = os.path.join(cfg["sources"][entry["family"]]["dir"], fam.LICENSE_FILE)
+        shutil.copyfile(licence, os.path.join(os.path.dirname(path), fam.LICENSE_FILE))
+        shutil.copyfile(os.path.join(cfg["notices"], entry["family"] + ".md"),
+                        os.path.join(os.path.dirname(path), "README.md"))
+        extra = f" + {len(inputs) - 2} caches" if len(inputs) > 2 else ""
+        log(f"  {os.path.getsize(path) / 2**20:.0f} MiB in {time.perf_counter() - start:.0f} s; "
+            f"inputs {', '.join(inputs[:2])}{extra}")
 
 
-def add_metadata(path, cfg, variant, inputs):
+def add_metadata(path, cfg, entry, inputs):
     import onnx
 
+    fam, src = family(entry["family"]), cfg["sources"][entry["family"]]
     m = onnx.load(path)
     meta = {
-        "depth_pro2.model": cfg["model"],
-        "depth_pro2.height": str(cfg["height"]),
-        "depth_pro2.width": str(cfg["width"]),
-        "depth_pro2.window": str(variant["window"]),
-        "depth_pro2.caches": ",".join(inputs[1:]),  # empty: single frame
-        "depth_pro2.input": "image: uint8 (1, height, width, 3) RGB",
-        "depth_pro2.output": "inverse_depth: float32 (1, height, width); depth [m] = fx / (width * inverse_depth)",
-        "depth_pro2.source": "github.com/apple-aiml-research/ml-depth-pro-2 aa389cb",
-        "depth_pro2.license": "Apple Machine Learning Research Model license (research only)",
+        "mono_depth.model": f"{entry['family']}/{entry['type']}",
+        "mono_depth.height": str(cfg["height"]),
+        "mono_depth.width": str(cfg["width"]),
+        "mono_depth.metric": "1" if fam.METRIC else "0",
+        "mono_depth.window": str(fam.window(entry)),
+        "mono_depth.caches": ",".join(i for i in inputs if i not in ("image", "intrinsics")),
+        "mono_depth.source": f"{src['url']} {src['commit']}",
+        "mono_depth.license": f"{fam.LICENSE_FILE} (next to this file)",
     }
     del m.metadata_props[:]
     for k, v in meta.items():
@@ -271,19 +221,23 @@ def add_metadata(path, cfg, variant, inputs):
 
 # --------------------------------------------------------------------------------------------------------- verify
 def bag_frames(cfg):
-    """Consecutive RGB uint8 frames (H, W, 3) from the bag, from verify.start seconds on."""
+    """Consecutive RGB uint8 frames (H, W, 3) and the camera matrix K from the bag."""
     from pathlib import Path
 
     from rosbags.highlevel import AnyReader
 
     v = cfg["verify"]
-    frames = []
+    frames, K = [], None
     with AnyReader([Path(v["bag"])]) as reader:
-        conns = [c for c in reader.connections if c.topic == v["topic"]]
-        if not conns:
-            fail(f"{v['bag']} has no {v['topic']}")
+        info = [c for c in reader.connections if c.topic == v["camera_info_topic"]]
+        images = [c for c in reader.connections if c.topic == v["image_topic"]]
+        if not info or not images:
+            fail(f"{v['bag']} lacks {v['camera_info_topic']} or {v['image_topic']}")
+        for conn, _, raw in reader.messages(connections=info):
+            K = np.array(reader.deserialize(raw, conn.msgtype).K, np.float32).reshape(3, 3)
+            break
         start = reader.start_time + int(v["start"] * 1e9)
-        for conn, _, raw in reader.messages(connections=conns, start=start):
+        for conn, _, raw in reader.messages(connections=images, start=start):
             msg = reader.deserialize(raw, conn.msgtype)
             rows = np.asarray(msg.data, np.uint8).reshape(msg.height, msg.step)
             if msg.encoding == "mono8":
@@ -292,69 +246,62 @@ def bag_frames(cfg):
                 image = rows[:, : msg.width * 3].reshape(msg.height, msg.width, 3)
                 image = image if msg.encoding == "rgb8" else image[..., ::-1]
             else:
-                fail(f"{v['topic']}: encoding {msg.encoding}, not mono8, rgb8 or bgr8")
-            frames.append(np.ascontiguousarray(image[: cfg["height"], : cfg["width"]]))
+                fail(f"{v['image_topic']}: encoding {msg.encoding}, not mono8, rgb8 or bgr8")
+            frames.append(np.ascontiguousarray(image))
             if len(frames) == v["frames"]:
                 break
     if frames[0].shape[:2] != (cfg["height"], cfg["width"]):
         fail(f"frames are {frames[0].shape[1]}x{frames[0].shape[0]}, the export {cfg['width']}x{cfg['height']}")
-    return frames
+    return frames, K
 
 
 def relative_error(ref, got):
-    """The 99th percentile and the maximum of |got - ref| / ref where ref is above 1e-3 of its maximum."""
-    keep = ref > 1e-3 * ref.max()
-    err = np.abs(got[keep] - ref[keep]) / ref[keep]
-    return float(np.percentile(err, 99)), float(err.max())
+    """The 99th percentile of |got - ref| / ref over the pixels with a finite, positive reference."""
+    keep = np.isfinite(ref) & (ref > 1e-6)
+    return float(np.percentile(np.abs(got[keep] - ref[keep]) / ref[keep], 99))
 
 
 def verify(cfg, dry):
     v = cfg["verify"]
-    log(f"{cfg['model']}: {v['frames']} frames of {v['topic']} from {v['start']} s in {v['bag']}")
-    for variant in cfg["variants"]:
-        log(f"  {onnx_path(cfg, variant)}")
+    log(f"{v['frames']} frames of {v['image_topic']} from {v['start']} s in {v['bag']}")
     if dry:
         return
-    if "depth_pro_2" not in sys.modules:
-        use_source(cfg)
+    use_sources(cfg)
     import onnxruntime as ort
-    import torch
 
-    frames = bag_frames(cfg)
-    model, transform = load_model(cfg)
+    frames, K = bag_frames(cfg)
     worst = 0.0
-    for variant in cfg["variants"]:
-        path = onnx_path(cfg, variant)
+    for entry in cfg["models"]:
+        path = onnx_path(cfg, entry)
         if not os.path.isfile(path):
             fail(f"{path} is missing: run export first")
         sess = ort.InferenceSession(path, providers=["CPUExecutionProvider"])
         names = [i.name for i in sess.get_inputs()]
-        caches = {i.name: np.zeros(i.shape, np.float32) for i in sess.get_inputs() if i.name != "image"}
-        stream = model.stream(window=variant["window"], mode="unbuffered") if variant["window"] > 1 else None
-        p99s, t_pt, t_ort = [], 0.0, 0.0
+        caches = {i.name: np.zeros(i.shape, np.float32) for i in sess.get_inputs()
+                  if i.name not in ("image", "intrinsics")}
+        reference = family(entry["family"]).Reference(handle_for(cfg, entry), entry)
+        errors, t_pt, t_ort = [], 0.0, 0.0
         for frame in frames:
             start = time.perf_counter()
-            with torch.no_grad():
-                x = transform(frame)
-                pred = stream.step(x)[0] if stream is not None else model.infer(x)
-            ref = pred["inverse_depth"].cpu().numpy()
+            ref = np.asarray(reference(frame, K), np.float32).reshape(cfg["height"], cfg["width"])
             t_pt += time.perf_counter() - start
+            feed = {"image": frame[None], **caches}
+            if "intrinsics" in names:
+                feed["intrinsics"] = K[None]
             start = time.perf_counter()
-            outs = sess.run(None, {"image": frame[None], **caches})
+            outs = sess.run(None, feed)
             t_ort += time.perf_counter() - start
-            got = outs[0][0]
             for name, value in zip([o.name for o in sess.get_outputs()][1:], outs[1:]):
                 caches[name[: -len("_out")]] = value
-            p99, mx = relative_error(ref, got)
-            p99s.append(p99)
-            worst = max(worst, p99)
+            errors.append(relative_error(ref, outs[0][0]))
+        worst = max(worst, max(errors))
         n = len(frames)
-        log(f"{cfg['model']} {variant['name']}: relative difference p99 per frame max {max(p99s):.2e} (last {p99s[-1]:.2e}); "
-            f"PyTorch ({torch_device(cfg)}) {1e3 * t_pt / n:.0f} ms/frame, ONNX Runtime (cpu) {1e3 * t_ort / n:.0f} ms/frame; "
-            f"inputs {len(names)}")
+        log(f"{entry['family']}/{entry['type']}: depth relative difference p99, worst frame {max(errors):.2e}; "
+            f"PyTorch ({torch_device(cfg)}) {1e3 * t_pt / n:.0f} ms/frame, ONNX Runtime (cpu) "
+            f"{1e3 * t_ort / n:.0f} ms/frame; median depth {np.median(outs[0][0]):.2f}")
     if worst > v["tolerance"]:
-        fail(f"{cfg['model']}: the ONNX files differ from PyTorch by up to {worst:.2e} (tolerance {v['tolerance']:.0e})")
-    log(f"{cfg['model']}: all variants within {v['tolerance']:.0e} of PyTorch")
+        fail(f"the ONNX files differ from PyTorch by up to {worst:.2e} (tolerance {v['tolerance']:.0e})")
+    log(f"all within {v['tolerance']:.0e} of PyTorch")
 
 
 def main():
@@ -370,11 +317,7 @@ def main():
     cfg = load_config(a.config)
     for step in [s for s in STEPS if s in (a.steps or STEPS)]:
         log("--- " + step)
-        if step == "source":
-            source(cfg, a.dry_run)
-            continue
-        for name in cfg["models"]:  # export and verify: each model in turn
-            {"export": export, "verify": verify}[step](dict(cfg, model=name), a.dry_run)
+        {"source": source, "export": export, "verify": verify}[step](cfg, a.dry_run)
 
 
 if __name__ == "__main__":

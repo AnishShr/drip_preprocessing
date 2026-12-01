@@ -1,10 +1,21 @@
-# The export environment (export_onnx.py), not the Jackal laptop's: Depth Pro 2 in PyTorch -> ONNX, and the check of
+# The export environment (export_onnx.py), not the Jackal laptop's: the models in PyTorch -> ONNX, and the check of
 # the ONNX files against PyTorch with ONNX Runtime. First torch and torchvision, together from PyTorch's CUDA index
 # (the export runs on the GPU when torch sees one; https://download.pytorch.org/whl/cpu for a machine without one):
 #   python3 -m venv venv && venv/bin/pip install torch torchvision --index-url https://download.pytorch.org/whl/cu128
 #   venv/bin/pip install -r requirements.txt
-# Depth Pro 2, pinned at the commit read (2026-11-19)
+# The models' own code comes from the source step's checkouts (sources/); these are the packages it imports.
+# Depth Pro 2 (pinned at the commit read; it brings timm, pillow, av, huggingface-hub, numpy)
 depth_pro_2 @ git+https://github.com/apple-aiml-research/ml-depth-pro-2@aa389cbb0b74341664ed663a0966c859905cd6c0
+# UniDepth
+einops
+scipy
+opencv-python-headless
+wandb                     # imported by UniDepth's utilities, not used
+# Depth Anything 3
+omegaconf
+addict
+safetensors
+# the export and its check
 onnx
 onnxscript                # torch.onnx.export(dynamo=True)
 onnxruntime==1.22.0       # the version the Jackal laptop runs (setup.yaml onnxruntime), CPU build here

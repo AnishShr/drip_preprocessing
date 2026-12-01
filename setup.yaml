@@ -3,7 +3,7 @@
 #   ./setup_workspace.py --config setup.yaml [--dry-run] [check|onnxruntime|build|model ...]
 
 ubuntu: "20.04"                         # check: /etc/os-release VERSION_ID (this repository targets the Jackal laptop)
-workspace: catkin_ws                    # the catkin workspace (its src/ holds depth_pro2_ros)
+workspace: catkin_ws                    # the catkin workspace (its src/ holds drip_preprocessing)
 
 # Ubuntu 20.04 + ROS Noetic packages (check lists the missing ones with the apt command; it runs no sudo).
 # ROS Noetic itself (ros-noetic-desktop or -desktop-full) is assumed.
@@ -17,8 +17,9 @@ apt:
   - ros-noetic-image-transport
   - ros-noetic-compressed-image-transport   # transport:=compressed
   - ros-noetic-nodelet
-  - ros-noetic-depthimage-to-laserscan  # /depth_pro2/scan
-  - ros-noetic-depth-image-proc         # /depth_pro2/points (cloud:=true)
+  - ros-noetic-tf2-ros
+  - ros-noetic-depth-image-proc         # /mono_depth/points
+  - ros-noetic-pointcloud-to-laserscan  # /mono_depth/scan
   - ros-noetic-rosbag                   # bag.launch
   - ros-noetic-rviz
 
@@ -34,14 +35,17 @@ onnxruntime:
 catkin:
   extend: /opt/ros/noetic
   cmake_args: [-DCMAKE_BUILD_TYPE=Release]  # + -DONNXRUNTIME_ROOTDIR=<onnxruntime.dir>
-  packages: [depth_pro2_ros]
+  packages: [drip_preprocessing]
 
-# model: the ONNX files from export/export_onnx.py (the depthpro2-s ones are in git, in models/), checked
-# with depth_pro2_node --check on the device in node_config (loads each and runs two frames of zeros)
+# model: the ONNX files from export/export_onnx.py, downloaded from the cloud storage into models/<model>/ (README:
+# Models; models/ is empty in git). Each one there is checked with mono_depth_node --check on the device in node_config
+# (loads it and runs two frames); the ones not downloaded are skipped.
 model:
   dir: models
   files:
-    - depthpro2-s_480x640_stream16.onnx
-    - depthpro2-s_480x640_stream4.onnx
-    - depthpro2-s_480x640_single.onnx
-  node_config: catkin_ws/src/depth_pro2_ros/config/depth_pro2.yaml
+    - depth_pro_2/s_stream16.onnx
+    - depth_pro_2/s_stream4.onnx
+    - depth_pro_2/s_single.onnx
+    - uniDepth/v2_small.onnx
+    - depthAnything_v3/small.onnx
+  node_config: catkin_ws/src/drip_preprocessing/config/mono_depth.yaml

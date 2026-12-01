@@ -1,40 +1,62 @@
-# export_onnx.py: Depth Pro 2 (PyTorch) to ONNX on this laptop, and the check of the ONNX files against PyTorch on
-# real frames. The Jackal laptop then needs only ONNX Runtime (no torch). Every key is required; paths are relative
-# to this file.
+# export_onnx.py: monocular depth models (PyTorch) to ONNX for mono_depth_node, and their check against PyTorch on real
+# frames. Run on the export machine (Python >= 3.11, torch; GPU when there is one); the Jackal laptop only uses the
+# ONNX files. Every key is required; paths are relative to this file.
 #   venv/bin/python export_onnx.py --config export.yaml [--dry-run] [source|export|verify ...]   (no step: all)
 
-# Apple's repository at the commit read (2026-11-19): the package and demo/export/stream.py (the streaming step the
-# stream variants wrap). Not in git.
-source:
-  url: https://github.com/apple-aiml-research/ml-depth-pro-2
-  commit: aa389cbb0b74341664ed663a0966c859905cd6c0
-  dir: ml-depth-pro-2
-
-models:                     # each exported in every variant: depthpro2-s | depthpro2-b | depthpro2-l | depthpro2-h
-  - depthpro2-s             # 24 M parameters, 94 MiB per file: in git (models/)
-# depthpro2-b (97 M, ~370 MiB per file) is over GitHub's 100 MiB file limit: export it here only to copy it by hand
-device: auto                # the PyTorch model (export, verify): auto = the GPU when torch sees one (TF32 off),
-                            # else the CPU | cuda | cpu
-height: 480                 # the image the node feeds: rows after crop_bottom (a multiple of 32: no padding)
+height: 480                 # the camera image the node feeds (rows after crop_bottom), 640x480 for the D435i
 width: 640
 opset: 18
-out_dir: ../models          # <repo>/models: the S files are committed (with LICENSE_MODEL and README.md there)
-overwrite: false            # false: a file already in out_dir is kept (only the missing ones are exported)
+device: auto                # the PyTorch model (export, verify): auto = the GPU when torch sees one (TF32 off),
+                            # else the CPU | cuda | cpu
+out_dir: ../models          # <out_dir>/<family>/<type>.onnx, with the family's licence file and README.md; not in git:
+                            # upload <out_dir>/<family>/ to the cloud storage (README: Models)
+notices: notices            # <family>.md: how the files were made and their licence, copied as README.md next to them
+overwrite: false            # false: a file already there is kept (only the missing ones are exported)
 
-# One ONNX file per model and variant, <model>_<height>x<width>_<name>.onnx. Input: image, uint8 (1, height, width, 3) RGB
-# (normalised inside). Output: inverse_depth, float32 (1, height, width); depth [m] = fx / (width * inverse_depth).
-variants:
-  - name: single            # one frame per call, no temporal context
-    window: 1
-  - name: stream16          # unbuffered streaming: each frame also attends the 15 before it (Depth Pro 2's default);
-    window: 16              # its caches are inputs and outputs (<cache> -> <cache>_out), fed back by the node
-  - name: stream4           # the same over 4 frames (Apple's real-time demo setting): less GPU memory and time
+# Each family's repository at the commit read (2026-12-01). Not in git.
+sources:
+  depth_pro_2:
+    url: https://github.com/apple-aiml-research/ml-depth-pro-2
+    commit: aa389cbb0b74341664ed663a0966c859905cd6c0
+    dir: sources/ml-depth-pro-2
+  uniDepth:
+    url: https://github.com/lpiccinelli-eth/UniDepth
+    commit: 8d8cfe4c7ee15297099983607febf0d4f32eb3d6
+    dir: sources/unidepth
+  depthAnything_v3:
+    url: https://github.com/ByteDance-Seed/Depth-Anything-3
+    commit: 3d835ec1a5802d64a8b8b15f817a1ab54809bfe4
+    dir: sources/depth_anything_3
+
+# The models (the small ones): <out_dir>/<family>/<type>.onnx; family and type are the launch's model and model_type
+models:
+  - family: depth_pro_2     # Depth Pro 2 S (24 M parameters), metric; Apple's research-only licence
+    type: s_stream16        # unbuffered stream: each frame also attends the 15 before it
+    size: s
+    window: 16
+  - family: depth_pro_2
+    type: s_stream4         # the same over 4 frames
+    size: s
     window: 4
+  - family: depth_pro_2
+    type: s_single          # one frame alone
+    size: s
+    window: 1
+  - family: uniDepth        # UniDepthV2-S (34 M), metric, takes the camera's K; CC BY-NC 4.0
+    type: v2_small
+    backbone: vits
+  - family: depthAnything_v3   # DA3-Small (~34 M), RELATIVE depth (the node scales it from the floor); Apache 2.0
+    type: small
+    preset: da3-small
+    weights: depth-anything/DA3-SMALL
+    process_res: 504        # DA3's default processing resolution (the longer side)
 
-# verify: ONNX Runtime (CPU) vs PyTorch (float32, on device) on consecutive real frames; streams run frame by frame
+# verify: ONNX Runtime (CPU) vs PyTorch (float32, on device) on consecutive real frames; streams run frame by frame.
+# The reference: Depth Pro 2's and UniDepth's own inference API; for DA3, the exported wrapper itself in PyTorch.
 verify:
   bag: /home/anish/jackal_melodic_docker/data/bags/vio_test_2.bag
-  topic: /camera/infra1/image_rect_raw   # mono8, copied into three channels as the node does
+  image_topic: /camera/infra1/image_rect_raw   # mono8, copied into three channels as the node does
+  camera_info_topic: /camera/infra1/camera_info
   start: 30.0               # seconds after the bag's start
   frames: 20                # more than the largest window, so the streams' caches wrap
-  tolerance: 1.0e-3         # largest 99th-percentile relative difference of the inverse depth allowed
+  tolerance: 1.0e-3         # largest 99th-percentile relative difference of the depth allowed

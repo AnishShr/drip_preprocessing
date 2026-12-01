@@ -1,12 +1,12 @@
 <launch>
-  <!-- depth_pro2_ros on a recorded ROS 1 bag, with the bag's clock, on this machine's own roscore:
+  <!-- drip_preprocessing on a recorded ROS 1 bag, with the bag's clock, on this machine's own roscore:
          export ROS_MASTER_URI=http://localhost:11311      (the launch stops otherwise)
-         roslaunch depth_pro2_ros bag.launch bag:=<absolute path> [camera:=infra1|color] [image:=<topic>]
-                   [camera_info:=<topic>] [transport:=raw|compressed] [model:=b|s] [variant:=stream16|stream4|single]
-                   [rate:=1.0] [delay:=10] [rviz:=true] [scan:=true] [cloud:=false] [config:=<yaml>]
-       It includes depth_pro2.launch with all its arguments (pass_all_args): the input topics default per camera there
-       (README: topics). camera defaults to infra1 here: the Jackal's VIO bags (vio_test_2.bag, rtk_cam_imu.bag) have
-       /camera/infra1/image_rect_raw and no colour.
+         roslaunch drip_preprocessing bag.launch bag:=<absolute path> [model:=...] [model_type:=...]
+                   [camera:=infra1|color] [image:=<topic>] [camera_info:=<topic>] [transport:=raw|compressed]
+                   [rate:=1.0] [delay:=10] [rviz:=true] [scan:=true]
+       It includes mono_depth.launch with all its arguments (pass_all_args): the model and the input topics default
+       there (README). camera defaults to infra1 here: the Jackal's VIO bags (vio_test_2.bag, rtk_cam_imu.bag) have
+       /camera/infra1/image_rect_raw and no colour. The bag's /tf and /tf_static give the scan's transform.
        At rate 1 the node skips frames as it would live, so its log (ms/frame, Hz out, frames skipped) is the live rate.
        The bag starts after delay seconds, once the model has loaded, and its end ends the launch. -->
   <arg name="bag" />
@@ -22,7 +22,7 @@
 
   <param name="/use_sim_time" value="true" />
 
-  <include file="$(find depth_pro2_ros)/launch/depth_pro2.launch" pass_all_args="true" />
+  <include file="$(find drip_preprocessing)/launch/mono_depth.launch" pass_all_args="true" />
 
   <node pkg="rosbag" type="play" name="bag_play" required="true" output="screen"
         args="--clock -d $(arg delay) -r $(arg rate) $(arg bag)" />

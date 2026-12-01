@@ -1,0 +1,17 @@
+# pointcloud_to_laserscan on /mono_depth/points: its private parameters, loaded by mono_depth.launch (scan:=true).
+# The cloud (depth_image_proc from /mono_depth/depth, in the camera's optical frame) is transformed into target_frame
+# by TF, so the scan follows the robot's TF tree whatever the camera's pitch. Points between min_height and max_height
+# (in target_frame) become the scan: the floor and anything above the robot are left out.
+target_frame: base_link     # the scan's frame (z up); Jackal base_link is about 6.4 cm above the floor
+transform_tolerance: 0.05   # s
+min_height: 0.05            # m in target_frame: ~11 cm above the floor (keep it above the floor's noise)
+max_height: 1.0             # m: the robot's height plus margin
+angle_min: -0.785           # rad (-45 deg); the camera sees about +-40 deg (infra1) or +-28 deg (colour)
+angle_max: 0.785
+angle_increment: 0.00436    # rad (0.25 deg)
+scan_time: 0.033            # s, written into the LaserScan message
+range_min: 0.3              # m
+range_max: 10.0             # m
+use_inf: true               # no return: +inf (REP 117)
+inf_epsilon: 1.0
+concurrency_level: 1

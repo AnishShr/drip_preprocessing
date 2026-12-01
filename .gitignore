@@ -7,12 +7,12 @@ catkin_ws/.catkin_tools/
 # downloaded by setup_workspace.py onnxruntime
 onnxruntime-*/
 *.nupkg.part
-# models/: the depthpro2-s ONNX files are in git (94 MiB each, under GitHub's 100 MiB limit); B (~370 MiB each) is
-# too big for GitHub and is not kept
-models/depthpro2-b_*.onnx
+# models/<model>/: downloaded from the cloud storage (README: Models) or made by export/export_onnx.py; empty in git
+models/*
+!models/.gitkeep
 # the export laptop's environment and Apple's repository checkout (export/export_onnx.py source)
 export/venv/
-export/ml-depth-pro-2/
+export/sources/
 # bags, runs
 data/
 __pycache__/

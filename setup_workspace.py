@@ -5,8 +5,8 @@
                NVIDIA driver, and whether ONNX Runtime's CUDA provider finds its libraries (CUDA 12, cuDNN 9)
   onnxruntime  downloads ONNX Runtime's C++ library (GPU build, runs on the CPU too) into include/ and lib/
   build        catkin config (extend, cmake args, ONNXRUNTIME_ROOTDIR) and catkin build of the packages
-  model        the ONNX files in models/ (in git; from export/export_onnx.py): each loaded by
-               depth_pro2_node --check on the configured device, which runs two frames of zeros and prints the time
+  model        the ONNX files downloaded into models/<model>/ (README: Models; the missing ones are skipped): each
+               loaded by mono_depth_node --check on the configured device, which runs two frames and prints the time
 
   ./setup_workspace.py --config setup.yaml [--dry-run] [check|onnxruntime|build|model ...]   (no step: all, in order)
 
@@ -196,17 +196,20 @@ class Setup(object):
 
     # ---------------------------------------------------------------------------------------------------- model
     def model(self):
-        node = os.path.join(self.path(self.need("workspace")), "devel", "lib", "depth_pro2_ros", "depth_pro2_node")
+        node = os.path.join(self.path(self.need("workspace")), "devel", "lib", "drip_preprocessing", "mono_depth_node")
         with open(self.path(self.need("model.node_config"))) as f:
             device = yaml.safe_load(f)["device"]
         d = self.path(self.need("model.dir"))
-        missing = [f for f in self.need("model.files") if not os.path.isfile(os.path.join(d, f))]
-        if missing and not self.dry:
-            fail(f"not in {d}: {', '.join(missing)}. They are in git: git pull (or export them with "
-                 f"export/export_onnx.py)")
+        files = self.need("model.files")
+        present = [f for f in files if self.dry or os.path.isfile(os.path.join(d, f))]
+        for f in files:
+            if f not in present:
+                log(f"not downloaded, skipped: {os.path.join(d, f)}")
+        if not present:
+            fail(f"no model in {d}: download the folders of the models you use into {d}/ (README: Models)")
         if not os.path.isfile(node) and not self.dry:
             fail(f"{node} not built: run the build step first")
-        for f in self.need("model.files"):
+        for f in present:
             self.run(self.ros_bash(f"{shlex.quote(node)} --check {shlex.quote(os.path.join(d, f))} {device}"))
 
 

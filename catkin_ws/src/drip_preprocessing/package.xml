@@ -1,19 +1,22 @@
 <?xml version="1.0"?>
 <package format="2">
-  <name>depth_pro2_ros</name>
+  <name>drip_preprocessing</name>
   <version>0.0.0</version>
-  <description>Depth Pro 2 (Apple) metric monocular depth and a LaserScan from a camera image topic, ROS Noetic, the model in ONNX Runtime (C++)</description>
-  <maintainer email="user@todo.todo">depth_pro2_ros</maintainer>
+  <description>Camera preprocessing for DRIP: a monocular depth model (Depth Pro 2, UniDepth, Depth Anything 3; ONNX on the GPU) on a camera image topic, its point cloud and a LaserScan in the robot's TF tree, ROS Noetic</description>
+  <maintainer email="user@todo.todo">drip_preprocessing</maintainer>
   <license>TODO</license>
   <buildtool_depend>catkin</buildtool_depend>
   <depend>roscpp</depend>
   <depend>sensor_msgs</depend>
+  <depend>geometry_msgs</depend>
   <depend>cv_bridge</depend>
   <depend>image_transport</depend>
+  <depend>tf2</depend>
+  <depend>tf2_ros</depend>
   <exec_depend>compressed_image_transport</exec_depend>
-  <exec_depend>depthimage_to_laserscan</exec_depend>
   <exec_depend>nodelet</exec_depend>
   <exec_depend>depth_image_proc</exec_depend>
+  <exec_depend>pointcloud_to_laserscan</exec_depend>
   <exec_depend>rosbag</exec_depend>
   <exec_depend>rviz</exec_depend>
 </package>

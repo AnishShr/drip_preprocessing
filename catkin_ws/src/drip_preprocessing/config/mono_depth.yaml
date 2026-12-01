@@ -1,0 +1,21 @@
+# mono_depth_node: its private parameters, loaded by mono_depth.launch. Every key is required.
+# The model file is the launch's model/model_type (models/<model>/<model_type>.onnx); the input topics are its camera,
+# image, camera_info and transport arguments (README: topics).
+
+device: cuda          # cuda: ONNX Runtime's CUDA provider (CUDA 12 and cuDNN 9 libraries) | cpu
+# Rows cut from the bottom of the image before the model. The model must be exported for the rows kept (export.yaml
+# height): 0 for the 480-row exports.
+crop_bottom: 0
+max_depth: 20.0       # metres; farther (and the sky) is published as +inf
+log_period: 5.0       # seconds between the timing lines (ms/frame, output rate, frames skipped, floor scale)
+
+# Relative models only (mono_depth.metric = 0: depthAnything_v3/small): the scale to metres, from the floor.
+# The camera's pose in ground_frame (TF) and the floor's height there give each floor pixel's true depth; the scale is
+# the median ratio true / model depth over the bottom rows (obstacles there are outvoted while they cover less than
+# half of the floor samples), smoothed over frames. Assumes flat floor around the robot.
+ground_frame: base_link     # a frame with a vertical z axis, fixed to the robot
+ground_z: -0.064            # the floor's height in ground_frame [m] (Jackal base_link: about 6.4 cm above the floor)
+ground_rows: 0.35           # the bottom part of the image used (fraction of its height)
+ground_range: [0.5, 6.0]    # the floor distances used [m]
+ground_min_samples: 300     # fewer floor samples in a frame: that frame's scale is skipped
+ground_smoothing: 0.2       # weight of a new frame's scale (exponential smoothing; 1: none)

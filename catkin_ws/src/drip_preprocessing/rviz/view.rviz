@@ -30,7 +30,7 @@ Visualization Manager:
     - Class: rviz/LaserScan
       Name: Scan
       Enabled: true
-      Topic: /depth_pro2/scan
+      Topic: /mono_depth/scan
       Style: Flat Squares
       Size (m): 0.05
       Color Transformer: FlatColor
@@ -39,9 +39,9 @@ Visualization Manager:
       Decay Time: 0
       Queue Size: 10
     - Class: rviz/PointCloud2
-      Name: Points (cloud:=true)
-      Enabled: false
-      Topic: /depth_pro2/points
+      Name: Points
+      Enabled: true
+      Topic: /mono_depth/points
       Style: Points
       Size (Pixels): 2
       Color Transformer: AxisColor
@@ -51,7 +51,7 @@ Visualization Manager:
     - Class: rviz/Image
       Name: Camera
       Enabled: true
-      Image Topic: /depth_pro2/view/input
+      Image Topic: /mono_depth/view/input
       Transport Hint: raw
       Normalize Range: true
       Queue Size: 2
@@ -59,7 +59,7 @@ Visualization Manager:
     - Class: rviz/Image
       Name: Depth (0-10 m)
       Enabled: true
-      Image Topic: /depth_pro2/depth
+      Image Topic: /mono_depth/depth
       Transport Hint: raw
       Normalize Range: false
       Min Value: 0

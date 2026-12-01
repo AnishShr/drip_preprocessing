@@ -1,0 +1,75 @@
+<launch>
+  <!-- drip_preprocessing: metric depth from one camera with a monocular depth model (ONNX, ONNX Runtime on the GPU), its
+       point cloud, and a LaserScan in the robot's TF tree. Live; on a recorded bag: bag.launch (includes this one).
+         roslaunch drip_preprocessing mono_depth.launch [model:=depth_pro_2|uniDepth|depthAnything_v3] [model_type:=...]
+                   [camera:=color|infra1] [image:=<topic>] [camera_info:=<topic>] [transport:=raw|compressed]
+                   [scan:=false] [rviz:=true] [onnx:=<file>] [config:=<yaml>] [scan_config:=<yaml>]
+
+       The model: models/<model>/<model_type>.onnx, downloaded from the cloud storage (README: Models):
+         model              model_type (the first is the default)
+         depth_pro_2        s_stream16 | s_stream4 | s_single     metric; stream: each frame also attends the
+                                                                  window before it
+         uniDepth           v2_small                              metric, uses the camera's K
+         depthAnything_v3   small                                 relative: scaled to metres from the floor
+                                                                  (config/mono_depth.yaml ground_*, needs TF)
+       The input: camera picks the default topics; image, camera_info and transport override them:
+         camera   image                            camera_info
+         color    /camera/color/image_raw          /camera/color/camera_info
+         infra1   /camera/infra1/image_rect_raw    /camera/infra1/camera_info
+       transport raw (the default): <image> as sensor_msgs/Image (rgb8, bgr8, mono8 ...); compressed: <image>/compressed.
+
+       Output:
+         /mono_depth/depth        32FC1, metres along the optical axis, the camera image's header (its optical frame)
+         /mono_depth/camera_info  its camera_info (height less crop_bottom)
+         /mono_depth/points       PointCloud2 in the camera's optical frame (depth_image_proc)          scan:=true
+         /mono_depth/scan         LaserScan in target_frame (pointcloud_to_laserscan, via TF)           scan:=true
+       The node is C++ (ONNX Runtime's C++ library), built by catkin: no Python packages, no torch. -->
+  <arg name="model" default="depth_pro_2" />
+  <arg name="model_type" default="$(eval {'depth_pro_2': 's_stream16', 'uniDepth': 'v2_small', 'depthAnything_v3': 'small'}[model])" />
+  <arg name="models_dir" default="$(find drip_preprocessing)/../../../models" />  <!-- <repository>/models -->
+  <arg name="onnx" default="$(arg models_dir)/$(arg model)/$(arg model_type).onnx" />
+  <arg name="camera" default="color" />
+  <arg name="image" default="$(eval {'color': '/camera/color/image_raw', 'infra1': '/camera/infra1/image_rect_raw'}[camera])" />
+  <arg name="camera_info" default="$(eval {'color': '/camera/color/camera_info', 'infra1': '/camera/infra1/camera_info'}[camera])" />
+  <arg name="transport" default="raw" />  <!-- raw | compressed -->
+  <arg name="check_transport" value="$(eval {'raw': 1, 'compressed': 1}[transport])" />  <!-- stops on a typo -->
+  <arg name="config" default="$(find drip_preprocessing)/config/mono_depth.yaml" />
+  <arg name="scan" default="true" />    <!-- true: /mono_depth/points and /mono_depth/scan -->
+  <arg name="scan_config" default="$(find drip_preprocessing)/config/scan.yaml" />
+  <arg name="rviz" default="false" />
+
+  <node pkg="drip_preprocessing" type="mono_depth_node" name="mono_depth" output="screen" required="true">
+    <rosparam command="load" file="$(arg config)" />
+    <param name="model_file" value="$(arg onnx)" />
+    <param name="transport" value="$(arg transport)" />
+    <remap from="image" to="$(arg image)" />
+    <remap from="camera_info" to="$(arg camera_info)" />
+  </node>
+
+  <!-- depth -> point cloud -> LaserScan, in one nodelet manager (the cloud isn't serialised between them) -->
+  <group if="$(arg scan)">
+    <node pkg="nodelet" type="nodelet" name="mono_depth_manager" args="manager" output="screen" />
+    <node pkg="nodelet" type="nodelet" name="mono_depth_cloud" output="screen"
+          args="load depth_image_proc/point_cloud_xyz mono_depth_manager">
+      <remap from="image_rect" to="mono_depth/depth" />
+      <remap from="camera_info" to="mono_depth/camera_info" />
+      <remap from="points" to="mono_depth/points" />
+    </node>
+    <node pkg="nodelet" type="nodelet" name="mono_depth_scan" output="screen"
+          args="load pointcloud_to_laserscan/pointcloud_to_laserscan_nodelet mono_depth_manager">
+      <rosparam command="load" file="$(arg scan_config)" />
+      <remap from="cloud_in" to="mono_depth/points" />
+      <remap from="scan" to="mono_depth/scan" />
+    </node>
+  </group>
+
+  <!-- rviz's camera image is the placeholder /mono_depth/view/input: the input topic itself (raw), or the JPEGs
+       decoded by image_transport (compressed) -->
+  <group if="$(arg rviz)">
+    <node if="$(eval transport == 'compressed')" pkg="image_transport" type="republish" name="mono_depth_view_input"
+          args="compressed in:=$(arg image) raw out:=/mono_depth/view/input" />
+    <node pkg="rviz" type="rviz" name="mono_depth_rviz" args="-d $(find drip_preprocessing)/rviz/view.rviz">
+      <remap if="$(eval transport == 'raw')" from="/mono_depth/view/input" to="$(arg image)" />
+    </node>
+  </group>
+</launch>
