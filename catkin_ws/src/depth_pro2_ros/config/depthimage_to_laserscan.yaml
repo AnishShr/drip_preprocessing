@@ -1,0 +1,16 @@
+# depthimage_to_laserscan on /depth_pro2/depth: its private parameters, loaded by depth_pro2.launch (scan:=true).
+# output_frame_id is set by the launch from camera: camera_color_frame | camera_infra1_frame (the camera's x-forward,
+# z-up frame in the driver's TF, not its optical frame).
+#
+# It reads the band of rows cy - scan_height/2 ... cy + scan_height/2 of the depth image (cy: camera_info's principal
+# point row, the horizon when the camera is level) and keeps, per column, the nearest range in [range_min, range_max].
+# It does not remove the floor: the band's lowest row looks down by atan((scan_height / 2) / fy) plus the camera's
+# pitch, and sees the floor at camera_height / tan(that angle). If that is inside range_max, the floor shows up as a
+# ring of obstacles. On the Jackal (camera ~0.35 m above the ground, level in the TF):
+#   colour, fy ~ 610:  0.47 deg -> 43 m level; 2 deg down -> 8 m
+#   infra1, fy 386.9:  0.74 deg -> 27 m level; 1 deg down -> 11.5 m; 2 deg down -> 7 m
+# The band must fit in the depth image: scan_height / 2 <= cy and <= rows (after crop_bottom) - cy.
+scan_height: 10                       # rows (1 ... 500)
+scan_time: 0.033                      # s, written into the LaserScan message (scan_time) only
+range_min: 0.3                        # m
+range_max: 10.0                       # m (its dynamic reconfigure allows at most 10)

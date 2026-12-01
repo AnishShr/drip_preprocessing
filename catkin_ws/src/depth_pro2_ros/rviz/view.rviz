@@ -1,0 +1,95 @@
+Panels:
+  - Class: rviz/Displays
+    Help Height: 0
+    Name: Displays
+    Property Tree Widget:
+      Expanded: ~
+      Splitter Ratio: 0.5
+    Tree Height: 300
+Preferences:
+  PromptSaveOnExit: false
+Visualization Manager:
+  Class: ""
+  Displays:
+    - Class: rviz/Grid
+      Name: Grid
+      Enabled: true
+      Reference Frame: <Fixed Frame>
+      Cell Size: 1
+      Plane Cell Count: 20
+      Color: 160; 160; 164
+      Alpha: 0.5
+    - Class: rviz/TF
+      Name: TF
+      Enabled: true
+      Show Arrows: false
+      Show Axes: true
+      Show Names: false
+      Marker Scale: 0.3
+      Frame Timeout: 15
+    - Class: rviz/LaserScan
+      Name: Scan
+      Enabled: true
+      Topic: /depth_pro2/scan
+      Style: Flat Squares
+      Size (m): 0.05
+      Color Transformer: FlatColor
+      Color: 255; 60; 60
+      Alpha: 1
+      Decay Time: 0
+      Queue Size: 10
+    - Class: rviz/PointCloud2
+      Name: Points (cloud:=true)
+      Enabled: false
+      Topic: /depth_pro2/points
+      Style: Points
+      Size (Pixels): 2
+      Color Transformer: AxisColor
+      Axis: Z
+      Queue Size: 10
+    # The camera image: bag.launch remaps this placeholder to the camera's topic
+    - Class: rviz/Image
+      Name: Camera
+      Enabled: true
+      Image Topic: /depth_pro2/view/input
+      Transport Hint: raw
+      Normalize Range: true
+      Queue Size: 2
+    # The depth: black at 0 m, white at 10 m and beyond
+    - Class: rviz/Image
+      Name: Depth (0-10 m)
+      Enabled: true
+      Image Topic: /depth_pro2/depth
+      Transport Hint: raw
+      Normalize Range: false
+      Min Value: 0
+      Max Value: 10
+      Median window: 5
+      Queue Size: 2
+  Enabled: true
+  Global Options:
+    Background Color: 48; 48; 48
+    Default Light: true
+    Fixed Frame: base_link
+    Frame Rate: 30
+  Name: root
+  Tools:
+    - Class: rviz/Interact
+    - Class: rviz/MoveCamera
+    - Class: rviz/Measure
+  Value: true
+  Views:
+    Current:
+      Class: rviz/TopDownOrtho
+      Name: Current View
+      Angle: 0
+      Scale: 40
+      X: 4
+      Y: 0
+      Target Frame: <Fixed Frame>
+    Saved: ~
+Window Geometry:
+  Height: 1000
+  Width: 1600
+  X: 0
+  Y: 0

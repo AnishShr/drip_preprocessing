@@ -1,0 +1,43 @@
+<launch>
+  <!-- depth_pro2_ros: Depth Pro 2 metric depth from one RealSense camera, on the Jackal laptop, and a LaserScan from it.
+       Live, the camera on the Jackal PC: realsense.launch with color:=true (colour 640x480 @ 30, rgb8; the raw image).
+         roslaunch depth_pro2_ros depth_pro2.launch [camera:=color|infra1] [config:=<yaml>] [python:=<venv python>]
+                                                    [scan:=false] [scan_config:=<yaml>] [cloud:=true]
+       On a recorded bag: bag.launch (includes this one).
+       camera: color (the default) | infra1 (the left infrared camera, mono8: the Jackal's VIO bags). It picks
+       config/depth_pro2_<camera>.yaml and the scan's frame, camera_<camera>_frame.
+       Settings: config/depth_pro2_<camera>.yaml, config/depthimage_to_laserscan.yaml. Output:
+         /depth_pro2/depth        32FC1, metres along the optical axis, the camera image's header
+         /depth_pro2/camera_info  its camera_info (height less crop_bottom)
+         /depth_pro2/scan         sensor_msgs/LaserScan in camera_<camera>_frame (scan:=true, depthimage_to_laserscan)
+         /depth_pro2/points       PointCloud2 in the camera's optical frame (cloud:=true, depth_image_proc)
+       The node runs with the Python 3.11 virtual environment's interpreter (launch-prefix), since Depth Pro 2 needs
+       Python >= 3.11; it uses Noetic's rospy from the sourced ROS environment. -->
+  <arg name="camera" default="color" />
+  <arg name="check_camera" value="$(eval {'color': 1, 'infra1': 1}[camera])" />  <!-- stops on a typo in camera -->
+  <arg name="config" default="$(find depth_pro2_ros)/config/depth_pro2_$(arg camera).yaml" />
+  <!-- The venv setup_workspace.py makes (setup.yaml venv.dir) at the repository's root -->
+  <arg name="python" default="$(find depth_pro2_ros)/../../../venv/bin/python" />
+  <arg name="scan" default="true" />    <!-- true: /depth_pro2/scan (needs ros-noetic-depthimage-to-laserscan) -->
+  <arg name="scan_config" default="$(find depth_pro2_ros)/config/depthimage_to_laserscan.yaml" />
+  <arg name="cloud" default="false" />  <!-- true: /depth_pro2/points (needs ros-noetic-depth-image-proc) -->
+
+  <node pkg="depth_pro2_ros" type="depth_pro2_node.py" name="depth_pro2" output="screen" required="true"
+        launch-prefix="$(arg python)" args="--config $(arg config)" />
+
+  <!-- Its camera_info is the image topic's sibling: /depth_pro2/camera_info -->
+  <node if="$(arg scan)" pkg="depthimage_to_laserscan" type="depthimage_to_laserscan" name="depth_pro2_scan"
+        output="screen">
+    <rosparam command="load" file="$(arg scan_config)" />
+    <param name="output_frame_id" value="camera_$(arg camera)_frame" />
+    <remap from="image" to="depth_pro2/depth" />
+    <remap from="scan" to="depth_pro2/scan" />
+  </node>
+
+  <node if="$(arg cloud)" pkg="nodelet" type="nodelet" name="depth_pro2_cloud" output="screen"
+        args="standalone depth_image_proc/point_cloud_xyz">
+    <remap from="image_rect" to="depth_pro2/depth" />
+    <remap from="camera_info" to="depth_pro2/camera_info" />
+    <remap from="points" to="depth_pro2/points" />
+  </node>
+</launch>

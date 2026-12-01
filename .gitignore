@@ -1,0 +1,12 @@
+# built by catkin (setup_workspace.py build)
+catkin_ws/build/
+catkin_ws/devel/
+catkin_ws/install/
+catkin_ws/logs/
+catkin_ws/.catkin_tools/
+# the Python 3.11 venv of the Depth Pro 2 node (setup_workspace.py venv)
+venv/
+# bags, runs
+data/
+__pycache__/
+*.pyc

@@ -1,0 +1,16 @@
+<?xml version="1.0"?>
+<package format="2">
+  <name>depth_pro2_ros</name>
+  <version>0.0.0</version>
+  <description>Depth Pro 2 (Apple) metric monocular depth on a colour image topic, ROS Noetic, the model in a Python 3.11 venv</description>
+  <maintainer email="user@todo.todo">depth_pro2_ros</maintainer>
+  <license>TODO</license>
+  <buildtool_depend>catkin</buildtool_depend>
+  <exec_depend>rospy</exec_depend>
+  <exec_depend>sensor_msgs</exec_depend>
+  <exec_depend>depthimage_to_laserscan</exec_depend>
+  <exec_depend>rosbag</exec_depend>
+  <exec_depend>rviz</exec_depend>
+  <exec_depend>nodelet</exec_depend>
+  <exec_depend>depth_image_proc</exec_depend>
+</package>
