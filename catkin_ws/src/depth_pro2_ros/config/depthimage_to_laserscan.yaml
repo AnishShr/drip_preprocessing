@@ -1,6 +1,6 @@
 # depthimage_to_laserscan on /depth_pro2/depth: its private parameters, loaded by depth_pro2.launch (scan:=true).
-# output_frame_id is set by the launch from camera: camera_color_frame | camera_infra1_frame (the camera's x-forward,
-# z-up frame in the driver's TF, not its optical frame).
+# output_frame_id is set by the launch: scan_frame, by default camera_<camera>_frame (camera_color_frame |
+# camera_infra1_frame: the camera's x-forward, z-up frame in the driver's TF, not its optical frame).
 #
 # It reads the band of rows cy - scan_height/2 ... cy + scan_height/2 of the depth image (cy: camera_info's principal
 # point row, the horizon when the camera is level) and keeps, per column, the nearest range in [range_min, range_max].

@@ -1,44 +1,29 @@
 <launch>
   <!-- depth_pro2_ros on a recorded ROS 1 bag, with the bag's clock, on this machine's own roscore:
          export ROS_MASTER_URI=http://localhost:11311      (the launch stops otherwise)
-         roslaunch depth_pro2_ros bag.launch bag:=<absolute path> [camera:=infra1|color] [rate:=1.0] [delay:=10]
-                                             [rviz:=true] [scan:=true] [cloud:=false] [config:=<yaml>]
-       camera: infra1 (the default: the Jackal's VIO bags, e.g. vio_test_2.bag, have /camera/infra1/image_rect_raw and
-       no colour) | color (/camera/color/image_raw).
+         roslaunch depth_pro2_ros bag.launch bag:=<absolute path> [camera:=infra1|color] [image:=<topic>]
+                   [camera_info:=<topic>] [transport:=raw|compressed] [variant:=stream16|stream4|single]
+                   [rate:=1.0] [delay:=10] [rviz:=true] [scan:=true] [cloud:=false] [config:=<yaml>]
+       It includes depth_pro2.launch with all its arguments (pass_all_args): the input topics default per camera there
+       (README: topics). camera defaults to infra1 here: the Jackal's VIO bags (vio_test_2.bag, rtk_cam_imu.bag) have
+       /camera/infra1/image_rect_raw and no colour.
        At rate 1 the node skips frames as it would live, so its log (ms/frame, Hz out, frames skipped) is the live rate.
-       The bag starts after delay seconds, once the model has loaded, and its end ends the launch.
-       rviz (rviz/view.rviz, fixed frame base_link): the camera image, the depth (0-10 m), the scan and the TF. -->
+       The bag starts after delay seconds, once the model has loaded, and its end ends the launch. -->
   <arg name="bag" />
   <arg name="camera" default="infra1" />
   <arg name="rate" default="1.0" />
   <arg name="delay" default="10" />     <!-- s before the bag plays: the model loads first -->
   <arg name="rviz" default="true" />
-  <arg name="scan" default="true" />
-  <arg name="cloud" default="false" />
-  <arg name="config" default="$(find depth_pro2_ros)/config/depth_pro2_$(arg camera).yaml" />
-  <arg name="python" default="$(find depth_pro2_ros)/../../../venv/bin/python" />
 
   <!-- Stops unless the roscore is this machine's own: a replay publishes the bag's /tf, /clock and odometry, which must
        never reach the Jackal's roscore. -->
   <arg name="master_uri" value="$(optenv ROS_MASTER_URI)" />
   <arg name="check_master" value="$(eval {'local': 1}['local' if ('localhost' in master_uri or '127.0.0.1' in master_uri) else 'ROS_MASTER_URI ' + master_uri + ' is not this machine: export ROS_MASTER_URI=http://localhost:11311 before a replay'])" />
-  <!-- The camera image for rviz (the node's own topic is in its config) -->
-  <arg name="input_topic" value="$(eval {'color': '/camera/color/image_raw', 'infra1': '/camera/infra1/image_rect_raw'}[camera])" />
 
   <param name="/use_sim_time" value="true" />
 
-  <include file="$(find depth_pro2_ros)/launch/depth_pro2.launch">
-    <arg name="camera" value="$(arg camera)" />
-    <arg name="config" value="$(arg config)" />
-    <arg name="python" value="$(arg python)" />
-    <arg name="scan" value="$(arg scan)" />
-    <arg name="cloud" value="$(arg cloud)" />
-  </include>
+  <include file="$(find depth_pro2_ros)/launch/depth_pro2.launch" pass_all_args="true" />
 
   <node pkg="rosbag" type="play" name="bag_play" required="true" output="screen"
         args="--clock -d $(arg delay) -r $(arg rate) $(arg bag)" />
-
-  <node if="$(arg rviz)" pkg="rviz" type="rviz" name="depth_pro2_rviz" args="-d $(find depth_pro2_ros)/rviz/view.rviz">
-    <remap from="/depth_pro2/view/input" to="$(arg input_topic)" />
-  </node>
 </launch>

@@ -1,6 +1,6 @@
-# setup_workspace.py: what it checks, installs and builds on the Jackal laptop (Ubuntu 20.04, ROS Noetic, NVIDIA GPU).
+# setup_workspace.py: what it checks, downloads and builds on the Jackal laptop (Ubuntu 20.04, ROS Noetic, NVIDIA GPU).
 # Every key is required; paths are relative to this file.
-#   ./setup_workspace.py --config setup.yaml [--dry-run] [check|venv|weights|build ...]
+#   ./setup_workspace.py --config setup.yaml [--dry-run] [check|onnxruntime|build|model ...]
 
 ubuntu: "20.04"                         # check: /etc/os-release VERSION_ID (this repository targets the Jackal laptop)
 workspace: catkin_ws                    # the catkin workspace (its src/ holds depth_pro2_ros)
@@ -8,31 +8,40 @@ workspace: catkin_ws                    # the catkin workspace (its src/ holds d
 # Ubuntu 20.04 + ROS Noetic packages (check lists the missing ones with the apt command; it runs no sudo).
 # ROS Noetic itself (ros-noetic-desktop or -desktop-full) is assumed.
 apt:
-  - git                                 # pip/uv fetch Depth Pro 2 from GitHub
-  - curl                                # the uv installer
+  - build-essential
   - python3-catkin-tools                # catkin build
   - python3-yaml                        # this script
+  - libopencv-dev
+  - ros-noetic-roscpp
+  - ros-noetic-cv-bridge
+  - ros-noetic-image-transport
+  - ros-noetic-compressed-image-transport   # transport:=compressed
   - ros-noetic-nodelet
   - ros-noetic-depthimage-to-laserscan  # /depth_pro2/scan
   - ros-noetic-depth-image-proc         # /depth_pro2/points (cloud:=true)
+  - ros-noetic-rosbag                   # bag.launch
+  - ros-noetic-rviz
 
-# Depth Pro 2 needs Python >= 3.11 and torch >= 2.7; Noetic's Python is 3.8. The node runs in this venv, made with uv
-# (which brings its own Python 3.11 build; Ubuntu 20.04's apt has none). launch/depth_pro2.launch's python argument
-# points at <repository>/venv/bin/python: keep dir: venv, or pass python:= to the launch.
-venv:
-  dir: venv
-  python: "3.11"
-  # CUDA 12 wheels; NVIDIA's minor-version compatibility lets them run on the laptop's CUDA 12.4 driver. If torch
-  # sees no GPU after venv: update the driver, or use https://download.pytorch.org/whl/cu118 (torch 2.7.1).
-  torch_index: https://download.pytorch.org/whl/cu126
-  requirements: requirements.txt        # Depth Pro 2 (pinned commit), rospkg, catkin_pkg, PyYAML
-
-# weights: the node's --fetch with its config: downloads that model into ~/.cache/torch/hub/checkpoints and loads it
-node:
-  script: catkin_ws/src/depth_pro2_ros/scripts/depth_pro2_node.py
-  config: catkin_ws/src/depth_pro2_ros/config/depth_pro2_color.yaml
+# ONNX Runtime's C++ library: Microsoft's GPU build for Linux (CUDA 12, cuDNN 9), which also runs on the CPU. From
+# NuGet (a zip), unpacked to <dir>/include and <dir>/lib. The same build as vins_visual_inertial_odometry's.
+onnxruntime:
+  url: https://api.nuget.org/v3-flatcontainer/microsoft.ml.onnxruntime.gpu.linux/1.22.0/microsoft.ml.onnxruntime.gpu.linux.1.22.0.nupkg
+  dir: onnxruntime-linux-x64-gpu-1.22.0
+  include: buildTransitive/native/include/   # the headers, in the package
+  lib: runtimes/linux-x64/native/            # the libraries, in the package
+  soname: libonnxruntime.so.1                # linked as this: a link to libonnxruntime.so
 
 catkin:
   extend: /opt/ros/noetic
-  cmake_args: [-DCMAKE_BUILD_TYPE=Release]
+  cmake_args: [-DCMAKE_BUILD_TYPE=Release]  # + -DONNXRUNTIME_ROOTDIR=<onnxruntime.dir>
   packages: [depth_pro2_ros]
+
+# model: the ONNX files from export/export_onnx.py (made on the export laptop, copied here: not in git), checked
+# with depth_pro2_node --check on the device in node_config (loads each and runs two frames of zeros)
+model:
+  dir: models
+  files:
+    - depthpro2-b_480x640_stream16.onnx
+    - depthpro2-b_480x640_stream4.onnx
+    - depthpro2-b_480x640_single.onnx
+  node_config: catkin_ws/src/depth_pro2_ros/config/depth_pro2.yaml

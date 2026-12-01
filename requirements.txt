@@ -1,8 +1,0 @@
-# The Python 3.11 venv of depth_pro2_node.py (venv/, made by setup_workspace.py venv, which installs torch first from
-# PyTorch's CUDA index: setup.yaml venv.torch_index). Not for the system Python 3.8.
-# Depth Pro 2, pinned at the commit read (2026-11-19); it brings timm, pillow, av, huggingface-hub, numpy
-depth_pro_2 @ git+https://github.com/apple-aiml-research/ml-depth-pro-2@aa389cbb0b74341664ed663a0966c859905cd6c0
-# What Noetic's rospy imports from outside /opt/ros (apt gives them to the system Python 3.8 only)
-rospkg
-catkin_pkg
-PyYAML

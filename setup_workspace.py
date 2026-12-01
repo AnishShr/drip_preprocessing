@@ -1,14 +1,14 @@
 #!/usr/bin/env python3
 """Sets up this repository on the Jackal laptop (Ubuntu 20.04 + ROS Noetic + NVIDIA GPU), as setup.yaml says:
 
-  check    the Ubuntu release, ROS Noetic, the missing apt packages (with the apt command; runs no sudo), uv, the
-           NVIDIA driver
-  venv     the Python 3.11 venv of the Depth Pro 2 node (uv): torch from PyTorch's CUDA index, then requirements.txt;
-           then reports torch's version and GPU
-  weights  the node's --fetch: downloads the configured model's weights and loads it on the GPU
-  build    catkin config (extend) and catkin build of the packages
+  check        the Ubuntu release, ROS Noetic, the missing apt packages (with the apt command; runs no sudo), the
+               NVIDIA driver, and whether ONNX Runtime's CUDA provider finds its libraries (CUDA 12, cuDNN 9)
+  onnxruntime  downloads ONNX Runtime's C++ library (GPU build, runs on the CPU too) into include/ and lib/
+  build        catkin config (extend, cmake args, ONNXRUNTIME_ROOTDIR) and catkin build of the packages
+  model        the ONNX files in models/ (from export/export_onnx.py on the export laptop): each loaded by
+               depth_pro2_node --check on the configured device, which runs two frames of zeros and prints the time
 
-  ./setup_workspace.py --config setup.yaml [--dry-run] [check|venv|weights|build ...]   (no step: all, in order)
+  ./setup_workspace.py --config setup.yaml [--dry-run] [check|onnxruntime|build|model ...]   (no step: all, in order)
 
 --dry-run prints what it would do and changes nothing (check still looks). Runs with the system Python 3 (3.8) and
 PyYAML (python3-yaml).
@@ -19,11 +19,12 @@ import shlex
 import shutil
 import subprocess
 import sys
+import urllib.request
+import zipfile
 
 import yaml
 
-STEPS = ("check", "venv", "weights", "build")
-UV_INSTALL = "curl -LsSf https://astral.sh/uv/install.sh | sh"
+STEPS = ("check", "onnxruntime", "build", "model")
 
 
 def log(msg):
@@ -63,10 +64,6 @@ class Setup(object):
     def path(self, rel):
         return os.path.join(self.root, rel)
 
-    def python(self):
-        """The venv's interpreter."""
-        return os.path.join(self.path(self.need("venv.dir")), "bin", "python")
-
     def run(self, cmd, env=None):
         print("\033[2m+ " + " ".join(shlex.quote(c) for c in cmd) + "\033[0m", flush=True)
         if not self.dry and subprocess.run(cmd, env=env).returncode != 0:
@@ -76,15 +73,6 @@ class Setup(object):
         """bash -c with ROS sourced"""
         setup = os.path.join(self.need("catkin.extend"), "setup.bash")
         return ["bash", "-c", f"source {shlex.quote(setup)} && {script}"]
-
-    @staticmethod
-    def uv():
-        """uv on PATH, or where its installer puts it (~/.local/bin, ~/.cargo/bin)."""
-        found = shutil.which("uv")
-        for path in [found] + [os.path.expanduser(p) for p in ("~/.local/bin/uv", "~/.cargo/bin/uv")]:
-            if path and os.access(path, os.X_OK):
-                return path
-        return None
 
     # ---------------------------------------------------------------------------------------------------- check
     def check(self):
@@ -113,12 +101,6 @@ class Setup(object):
         else:
             log(f"apt: all {len(self.need('apt'))} packages installed")
 
-        uv = self.uv()
-        if uv:
-            log(f"uv: {uv}")
-        else:
-            problems.append(f"no uv (the venv step needs it): {UV_INSTALL}, then open a new terminal")
-
         if shutil.which("nvidia-smi"):
             out = subprocess.run(["nvidia-smi", "--query-gpu=name,driver_version,memory.total",
                                   "--format=csv,noheader"], stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
@@ -126,37 +108,80 @@ class Setup(object):
             log("NVIDIA: " + (out or "nvidia-smi printed nothing"))
         else:
             log("no nvidia-smi: no NVIDIA driver, so the node can only run with device: cpu")
+        self.gpu_report()
 
         for p in problems:
             log("\033[1;33m" + p + "\033[0m")
         if problems and not self.dry:
             fail("fix the above, then run check again")
 
-    # ----------------------------------------------------------------------------------------------------- venv
-    def venv(self):
-        uv = self.uv() or ("uv" if self.dry else fail(f"no uv: {UV_INSTALL}, then open a new terminal"))
-        d = self.path(self.need("venv.dir"))
-        python = self.python()
-        if os.path.isfile(python):
-            log(f"venv: {d} is there")
+    def gpu_report(self):
+        """Whether ONNX Runtime's CUDA provider finds the CUDA 12 and cuDNN 9 libraries it loads."""
+        cuda = os.path.join(self.path(self.need("onnxruntime.dir")), "lib", "libonnxruntime_providers_cuda.so")
+        if not os.path.isfile(cuda):
+            log("ONNX Runtime not downloaded yet (onnxruntime step): the GPU libraries are checked after it")
+            return
+        out = subprocess.run(["ldd", cuda], stdout=subprocess.PIPE, universal_newlines=True).stdout
+        lost = sorted({line.split()[0] for line in out.splitlines() if "not found" in line})
+        if lost:
+            log("\033[1;33mthe CUDA provider misses: " + " ".join(lost) + ". Install the CUDA 12 runtime libraries "
+                "(on the library path, e.g. /usr/local/cuda/lib64 in /etc/ld.so.conf.d) and cuDNN 9 for CUDA 12, or "
+                "set device: cpu in config/depth_pro2.yaml\033[0m")
         else:
-            self.run([uv, "venv", "--python", str(self.need("venv.python")), d])
-        self.run([uv, "pip", "install", "--python", python, "torch", "--index-url", self.need("venv.torch_index")])
-        self.run([uv, "pip", "install", "--python", python, "-r", self.path(self.need("venv.requirements"))])
-        probe = ("import sys, torch, depth_pro_2; gpu = torch.cuda.is_available(); "
-                 "print('Python', sys.version.split()[0], '| torch', torch.__version__, '| CUDA GPU:', "
-                 "torch.cuda.get_device_name() if gpu else 'none')")
-        self.run([python, "-c", probe])
+            log("ONNX Runtime's CUDA provider finds its libraries (device: cuda can run)")
 
-    # -------------------------------------------------------------------------------------------------- weights
-    def weights(self):
-        self.run([self.python(), self.path(self.need("node.script")), "--config", self.path(self.need("node.config")),
-                  "--fetch"])
+    # ---------------------------------------------------------------------------------------------- onnxruntime
+    def onnxruntime(self):
+        d = self.path(self.need("onnxruntime.dir"))
+        inc, lib = os.path.join(d, "include"), os.path.join(d, "lib")
+        if os.path.isfile(os.path.join(inc, "onnxruntime_cxx_api.h")) and os.path.isfile(
+                os.path.join(lib, "libonnxruntime.so")):
+            log(f"ONNX Runtime: {d} is already there")
+            self.gpu_report()
+            return
+        url = self.need("onnxruntime.url")
+        inc_prefix, lib_prefix = self.need("onnxruntime.include"), self.need("onnxruntime.lib")
+        soname = self.need("onnxruntime.soname")
+        log(f"ONNX Runtime: {url} -> {d}")
+        if self.dry:
+            return
+        os.makedirs(inc, exist_ok=True)
+        os.makedirs(lib, exist_ok=True)
+        part = d + ".nupkg.part"
+        with urllib.request.urlopen(url) as r, open(part, "wb") as f:
+            total, done, shown = int(r.headers.get("Content-Length", 0)), 0, -1
+            while True:
+                chunk = r.read(1 << 20)
+                if not chunk:
+                    break
+                f.write(chunk)
+                done += len(chunk)
+                if total and done * 10 // total != shown:
+                    shown = done * 10 // total
+                    log(f"  {100 * done // total:3d} % of {total >> 20} MB")
+        n = 0
+        with zipfile.ZipFile(part) as z:
+            for info in z.infolist():
+                name = info.filename
+                for prefix, out, ext in ((inc_prefix, inc, ".h"), (lib_prefix, lib, ".so")):
+                    if name.startswith(prefix) and name.endswith(ext) and "/" not in name[len(prefix):]:
+                        with z.open(info) as src, open(os.path.join(out, os.path.basename(name)), "wb") as dst:
+                            dst.write(src.read())
+                        n += 1
+        os.remove(part)
+        if not os.path.isfile(os.path.join(lib, "libonnxruntime.so")):
+            fail(f"{url} has no {lib_prefix}libonnxruntime.so")
+        link = os.path.join(lib, soname)
+        if not os.path.lexists(link):
+            os.symlink("libonnxruntime.so", link)
+        log(f"ONNX Runtime: {n} files in {d}")
+        self.gpu_report()
 
     # ---------------------------------------------------------------------------------------------------- build
     def build(self):
         ws = self.path(self.need("workspace"))
-        cmake = " ".join(shlex.quote(c) for c in self.need("catkin.cmake_args"))
+        ort = self.path(self.need("onnxruntime.dir"))
+        cmake = " ".join(shlex.quote(c) for c in list(self.need("catkin.cmake_args")) + ["-DONNXRUNTIME_ROOTDIR=" + ort])
         packages = " ".join(shlex.quote(p) for p in self.need("catkin.packages"))
         env = dict(os.environ)
         # /usr/bin first: run as /bin/cmake (/bin before /usr/bin in PATH; /bin is a link to /usr/bin), CMake takes /
@@ -169,13 +194,28 @@ class Setup(object):
         if not self.dry:
             log("built; in each terminal: source " + os.path.join(ws, "devel", "setup.bash"))
 
+    # ---------------------------------------------------------------------------------------------------- model
+    def model(self):
+        node = os.path.join(self.path(self.need("workspace")), "devel", "lib", "depth_pro2_ros", "depth_pro2_node")
+        with open(self.path(self.need("model.node_config"))) as f:
+            device = yaml.safe_load(f)["device"]
+        d = self.path(self.need("model.dir"))
+        missing = [f for f in self.need("model.files") if not os.path.isfile(os.path.join(d, f))]
+        if missing and not self.dry:
+            fail(f"not in {d}: {', '.join(missing)}. Export them on the export laptop (export/export_onnx.py) and "
+                 f"copy them here, e.g. scp <export laptop>:drip_preprocessing/models/*.onnx {d}/")
+        if not os.path.isfile(node) and not self.dry:
+            fail(f"{node} not built: run the build step first")
+        for f in self.need("model.files"):
+            self.run(self.ros_bash(f"{shlex.quote(node)} --check {shlex.quote(os.path.join(d, f))} {device}"))
+
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0],
                                  formatter_class=argparse.RawDescriptionHelpFormatter, epilog=__doc__)
     ap.add_argument("--config", required=True, help="setup.yaml")
     ap.add_argument("--dry-run", action="store_true", help="print what it would do, change nothing")
-    ap.add_argument("steps", nargs="*", metavar="STEP", help="check, venv, weights, build (none: all, in order)")
+    ap.add_argument("steps", nargs="*", metavar="STEP", help="check, onnxruntime, build, model (none: all, in order)")
     a = ap.parse_args()
     for step in a.steps:
         if step not in STEPS:

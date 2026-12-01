@@ -4,8 +4,14 @@ catkin_ws/devel/
 catkin_ws/install/
 catkin_ws/logs/
 catkin_ws/.catkin_tools/
-# the Python 3.11 venv of the Depth Pro 2 node (setup_workspace.py venv)
-venv/
+# downloaded by setup_workspace.py onnxruntime
+onnxruntime-*/
+*.nupkg.part
+# the ONNX files (export/export_onnx.py; Apple's research-only weights, ~370 MB each): copied, not committed
+models/
+# the export laptop's environment and Apple's repository checkout (export/export_onnx.py source)
+export/venv/
+export/ml-depth-pro-2/
 # bags, runs
 data/
 __pycache__/
