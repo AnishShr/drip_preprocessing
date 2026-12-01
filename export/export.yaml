@@ -10,14 +10,16 @@ source:
   commit: aa389cbb0b74341664ed663a0966c859905cd6c0
   dir: ml-depth-pro-2
 
-model: depthpro2-b         # depthpro2-s | depthpro2-b | depthpro2-l | depthpro2-h
+models:                     # each exported in every variant: depthpro2-s | depthpro2-b | depthpro2-l | depthpro2-h
+  - depthpro2-s             # 24 M parameters, 94 MiB per file: in git (models/)
+# depthpro2-b (97 M, ~370 MiB per file) is over GitHub's 100 MiB file limit: export it here only to copy it by hand
 height: 480                 # the image the node feeds: rows after crop_bottom (a multiple of 32: no padding)
 width: 640
 opset: 18
-out_dir: ../models          # <repo>/models: not in git (Apple's research-only weights, ~400 MB per file); copied
-                            # to the Jackal laptop's <repo>/models
+out_dir: ../models          # <repo>/models: the S files are committed (with LICENSE_MODEL and README.md there)
+overwrite: false            # false: a file already in out_dir is kept (only the missing ones are exported)
 
-# One ONNX file per variant, <model>_<height>x<width>_<name>.onnx. Input: image, uint8 (1, height, width, 3) RGB
+# One ONNX file per model and variant, <model>_<height>x<width>_<name>.onnx. Input: image, uint8 (1, height, width, 3) RGB
 # (normalised inside). Output: inverse_depth, float32 (1, height, width); depth [m] = fx / (width * inverse_depth).
 variants:
   - name: single            # one frame per call, no temporal context

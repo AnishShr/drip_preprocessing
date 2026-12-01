@@ -1,7 +1,7 @@
 # CLAUDE.md
 
 Camera preprocessing for DRIP on a Clearpath Jackal. The chain is: RealSense D435i raw colour → Depth Pro 2 (Apple,
-`depthpro2-b`) metric depth → `depthimage_to_laserscan` LaserScan. User-facing docs: `README.md`.
+`depthpro2-s`) metric depth → `depthimage_to_laserscan` LaserScan. User-facing docs: `README.md`.
 
 ## Platform: native only, the Jackal laptop
 
@@ -16,8 +16,11 @@ Camera preprocessing for DRIP on a Clearpath Jackal. The chain is: RealSense D43
   downloaded by `setup_workspace.py onnxruntime`, linked by `-DONNXRUNTIME_ROOTDIR` as in vins_visual_inertial_odometry).
   The Jackal laptop has no torch, no venv, no Python packages (user, 2026-12-01: torch's CUDA/torchvision coupling broke
   the venv set-up). It uses `cv_bridge` and `image_transport` (raw or compressed); mono8 is converted to rgb8.
-- The ONNX files come from `export/export_onnx.py` on the export laptop (Python, torch CPU, `export/venv/`), copied
-  into `models/` (not in git: Apple's research-only weights, ~370 MB each).
+- The ONNX files come from `export/export_onnx.py` on the export laptop (Python, torch CPU, `export/venv/`).
+  - Only `depthpro2-s` is kept, in git, in `models/` (94 MiB each, under GitHub's 100 MiB limit; user, 2026-12-01).
+    `models/LICENSE_MODEL` and `models/README.md` are required by Apple's licence: redistributed Model Derivatives
+    carry the licence and are marked as modified.
+  - B (~370 MiB each) is over the limit: not kept (`.gitignore`).
   - Graph: `image` uint8 (1, 480, 640, 3) RGB → `inverse_depth` float32 (1, 480, 640); depth = fx / (W · inv).
   - Stream variants wrap Apple's `CausalStep` (`demo/export/stream.py`, the checkout at `aa389cb`); caches are inputs,
     `<name>_out` outputs. The node keeps them on the GPU with IoBinding.
@@ -30,7 +33,7 @@ Camera preprocessing for DRIP on a Clearpath Jackal. The chain is: RealSense D43
 - `catkin_ws/src/depth_pro2_ros/`: the package (`src/depth_pro2_node.cpp`, launch/, config/, rviz/).
   - `launch/depth_pro2.launch` is live. The input is launch args: `camera:=color|infra1` gives the default
     `image`, `camera_info` and `scan_frame`, which can be overridden, plus `transport:=raw|compressed`. The node
-    gets them as remaps (`image`, `camera_info`) and the `~transport` param; `variant`/`onnx` pick the model file.
+    gets them as remaps (`image`, `camera_info`) and the `~transport` param; `model` (s, the default | b), `variant` and `onnx` pick the model file.
   - `config/depth_pro2.yaml` holds the node's parameters (device, crop_bottom, max_depth, log_period), loaded with
     rosparam.
   - `launch/bag.launch` plays a ROS 1 bag with its clock on the machine's own roscore (it refuses otherwise). It

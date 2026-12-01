@@ -3,7 +3,7 @@
 
   source   a checkout of Apple's repository at the pinned commit (source.dir): the package and demo/export/stream.py
            (Apple's streaming step, which the stream variants wrap); export and verify import both from it
-  export   one ONNX file per variant into out_dir: single (one frame per call) or a stream of window frames
+  export   one ONNX file per model and variant into out_dir (a file already there is kept unless overwrite): single (one frame per call) or a stream of window frames
            (Depth Pro 2's unbuffered mode, its caches as inputs and outputs)
   verify   ONNX Runtime vs PyTorch (both float32 on the CPU) on consecutive frames of a ROS 1 bag
 
@@ -25,6 +25,7 @@ import numpy as np
 import yaml
 
 STEPS = ("source", "export", "verify")
+MODELS = ("depthpro2-s", "depthpro2-b", "depthpro2-l", "depthpro2-h")
 
 
 def log(msg):
@@ -39,10 +40,14 @@ def fail(msg):
 def load_config(path):
     with open(path) as f:
         cfg = yaml.safe_load(f)
-    keys = ("source", "model", "height", "width", "opset", "out_dir", "variants", "verify")
+    keys = ("source", "models", "height", "width", "opset", "out_dir", "overwrite", "variants", "verify")
     missing = [k for k in keys if k not in cfg]
     if missing:
         fail(f"{path}: missing keys {missing}")
+    if not cfg["models"] or any(m not in MODELS for m in cfg["models"]):
+        fail(f"{path}: models must list some of {', '.join(MODELS)}, got {cfg['models']}")
+    if not isinstance(cfg["overwrite"], bool):
+        fail(f"{path}: overwrite must be true or false")
     for v in cfg["variants"]:
         if set(v) != {"name", "window"} or not (isinstance(v["window"], int) and v["window"] >= 1):
             fail(f"{path}: a variant needs name and window (an integer >= 1): {v}")
@@ -185,17 +190,24 @@ def build(cfg, variant, model):
 
 # --------------------------------------------------------------------------------------------------------- export
 def export(cfg, dry):
-    if not dry:
+    """One model's variants; a file already there is kept unless overwrite is true."""
+    if not dry and "depth_pro_2" not in sys.modules:
         use_source(cfg)
-    import torch
-
-    os.makedirs(cfg["out_dir"], exist_ok=True) if not dry else None
-    model = None if dry else load_model(cfg)[0]
+    if not dry:
+        os.makedirs(cfg["out_dir"], exist_ok=True)
+    model = None
     for variant in cfg["variants"]:
         path = onnx_path(cfg, variant)
-        log(f"{variant['name']} (window {variant['window']}) -> {path}")
+        if os.path.isfile(path) and not cfg["overwrite"]:
+            log(f"{cfg['model']} {variant['name']}: {path} is there, kept (overwrite: false)")
+            continue
+        log(f"{cfg['model']} {variant['name']} (window {variant['window']}) -> {path}")
         if dry:
             continue
+        import torch
+
+        if model is None:
+            model = load_model(cfg)[0]
         module, args, inputs, outputs = build(cfg, variant, model)
         start = time.perf_counter()
         with torch.no_grad():
@@ -269,7 +281,7 @@ def relative_error(ref, got):
 
 def verify(cfg, dry):
     v = cfg["verify"]
-    log(f"{v['frames']} frames of {v['topic']} from {v['start']} s in {v['bag']}")
+    log(f"{cfg['model']}: {v['frames']} frames of {v['topic']} from {v['start']} s in {v['bag']}")
     for variant in cfg["variants"]:
         log(f"  {onnx_path(cfg, variant)}")
     if dry:
@@ -308,12 +320,12 @@ def verify(cfg, dry):
             p99s.append(p99)
             worst = max(worst, p99)
         n = len(frames)
-        log(f"{variant['name']}: relative difference p99 per frame max {max(p99s):.2e} (last {p99s[-1]:.2e}); "
+        log(f"{cfg['model']} {variant['name']}: relative difference p99 per frame max {max(p99s):.2e} (last {p99s[-1]:.2e}); "
             f"CPU {1e3 * t_pt / n:.0f} ms/frame PyTorch, {1e3 * t_ort / n:.0f} ms/frame ONNX Runtime; "
             f"inputs {len(names)}")
     if worst > v["tolerance"]:
-        fail(f"the ONNX files differ from PyTorch by up to {worst:.2e} (tolerance {v['tolerance']:.0e})")
-    log(f"all variants within {v['tolerance']:.0e} of PyTorch")
+        fail(f"{cfg['model']}: the ONNX files differ from PyTorch by up to {worst:.2e} (tolerance {v['tolerance']:.0e})")
+    log(f"{cfg['model']}: all variants within {v['tolerance']:.0e} of PyTorch")
 
 
 def main():
@@ -321,7 +333,7 @@ def main():
                                  formatter_class=argparse.RawDescriptionHelpFormatter, epilog=__doc__)
     ap.add_argument("--config", required=True, help="export.yaml")
     ap.add_argument("--dry-run", action="store_true", help="print what it would do, change nothing")
-    ap.add_argument("steps", nargs="*", metavar="STEP", help="export, verify (none: both, in order)")
+    ap.add_argument("steps", nargs="*", metavar="STEP", help="source, export, verify (none: all, in order)")
     a = ap.parse_args()
     for step in a.steps:
         if step not in STEPS:
@@ -329,7 +341,11 @@ def main():
     cfg = load_config(a.config)
     for step in [s for s in STEPS if s in (a.steps or STEPS)]:
         log("--- " + step)
-        {"source": source, "export": export, "verify": verify}[step](cfg, a.dry_run)
+        if step == "source":
+            source(cfg, a.dry_run)
+            continue
+        for name in cfg["models"]:  # export and verify: each model in turn
+            {"export": export, "verify": verify}[step](dict(cfg, model=name), a.dry_run)
 
 
 if __name__ == "__main__":

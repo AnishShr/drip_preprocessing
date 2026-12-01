@@ -5,7 +5,7 @@
                NVIDIA driver, and whether ONNX Runtime's CUDA provider finds its libraries (CUDA 12, cuDNN 9)
   onnxruntime  downloads ONNX Runtime's C++ library (GPU build, runs on the CPU too) into include/ and lib/
   build        catkin config (extend, cmake args, ONNXRUNTIME_ROOTDIR) and catkin build of the packages
-  model        the ONNX files in models/ (from export/export_onnx.py on the export laptop): each loaded by
+  model        the ONNX files in models/ (in git; from export/export_onnx.py): each loaded by
                depth_pro2_node --check on the configured device, which runs two frames of zeros and prints the time
 
   ./setup_workspace.py --config setup.yaml [--dry-run] [check|onnxruntime|build|model ...]   (no step: all, in order)
@@ -202,8 +202,8 @@ class Setup(object):
         d = self.path(self.need("model.dir"))
         missing = [f for f in self.need("model.files") if not os.path.isfile(os.path.join(d, f))]
         if missing and not self.dry:
-            fail(f"not in {d}: {', '.join(missing)}. Export them on the export laptop (export/export_onnx.py) and "
-                 f"copy them here, e.g. scp <export laptop>:drip_preprocessing/models/*.onnx {d}/")
+            fail(f"not in {d}: {', '.join(missing)}. They are in git: git pull (or export them with "
+                 f"export/export_onnx.py)")
         if not os.path.isfile(node) and not self.dry:
             fail(f"{node} not built: run the build step first")
         for f in self.need("model.files"):

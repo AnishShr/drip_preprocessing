@@ -2,7 +2,7 @@
   <!-- depth_pro2_ros on a recorded ROS 1 bag, with the bag's clock, on this machine's own roscore:
          export ROS_MASTER_URI=http://localhost:11311      (the launch stops otherwise)
          roslaunch depth_pro2_ros bag.launch bag:=<absolute path> [camera:=infra1|color] [image:=<topic>]
-                   [camera_info:=<topic>] [transport:=raw|compressed] [variant:=stream16|stream4|single]
+                   [camera_info:=<topic>] [transport:=raw|compressed] [model:=b|s] [variant:=stream16|stream4|single]
                    [rate:=1.0] [delay:=10] [rviz:=true] [scan:=true] [cloud:=false] [config:=<yaml>]
        It includes depth_pro2.launch with all its arguments (pass_all_args): the input topics default per camera there
        (README: topics). camera defaults to infra1 here: the Jackal's VIO bags (vio_test_2.bag, rtk_cam_imu.bag) have

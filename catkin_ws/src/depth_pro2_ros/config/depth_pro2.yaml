@@ -1,5 +1,5 @@
 # depth_pro2_node: its private parameters, loaded by depth_pro2.launch. Every key is required.
-# The model file is the launch's onnx argument (by default models/depthpro2-b_480x640_<variant>.onnx, from
+# The model file is the launch's onnx argument (by default models/depthpro2-s_480x640_<variant>.onnx, from
 # export/export_onnx.py); the input topics are its image, camera_info and transport arguments (README: topics).
 
 device: cuda          # cuda: ONNX Runtime's CUDA provider (CUDA 12 and cuDNN 9 libraries) | cpu

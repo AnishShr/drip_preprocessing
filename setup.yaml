@@ -36,12 +36,12 @@ catkin:
   cmake_args: [-DCMAKE_BUILD_TYPE=Release]  # + -DONNXRUNTIME_ROOTDIR=<onnxruntime.dir>
   packages: [depth_pro2_ros]
 
-# model: the ONNX files from export/export_onnx.py (made on the export laptop, copied here: not in git), checked
+# model: the ONNX files from export/export_onnx.py (the depthpro2-s ones are in git, in models/), checked
 # with depth_pro2_node --check on the device in node_config (loads each and runs two frames of zeros)
 model:
   dir: models
   files:
-    - depthpro2-b_480x640_stream16.onnx
-    - depthpro2-b_480x640_stream4.onnx
-    - depthpro2-b_480x640_single.onnx
+    - depthpro2-s_480x640_stream16.onnx
+    - depthpro2-s_480x640_stream4.onnx
+    - depthpro2-s_480x640_single.onnx
   node_config: catkin_ws/src/depth_pro2_ros/config/depth_pro2.yaml

@@ -2,7 +2,7 @@
   <!-- depth_pro2_ros: Depth Pro 2 metric depth from one RealSense camera, on the Jackal laptop, and a LaserScan from it.
        Live, the camera on the Jackal PC: realsense.launch with color:=true (colour 640x480 @ 30, rgb8; the raw image).
          roslaunch depth_pro2_ros depth_pro2.launch [camera:=color|infra1] [image:=<topic>] [camera_info:=<topic>]
-                   [transport:=raw|compressed] [variant:=stream16|stream4|single] [onnx:=<file>]
+                   [transport:=raw|compressed] [model:=b|s] [variant:=stream16|stream4|single] [onnx:=<file>]
                    [scan:=false] [cloud:=true] [rviz:=true] [config:=<yaml>]
        On a recorded bag: bag.launch (includes this one with the same arguments).
 
@@ -13,8 +13,8 @@
          infra1   /camera/infra1/image_rect_raw    /camera/infra1/camera_info   camera_infra1_frame
        transport raw (the default): <image> as sensor_msgs/Image (rgb8, bgr8, mono8 ...); compressed: <image>/compressed.
 
-       The model: onnx, by default <repository>/models/depthpro2-b_480x640_<variant>.onnx from export/export_onnx.py
-       (copied from the export laptop): stream16 (each frame also attends the 15 before it), stream4, single.
+       The model: onnx, by default <repository>/models/depthpro2-<model>_480x640_<variant>.onnx from export/export_onnx.py
+       (the depthpro2-s files are in git): stream16 (each frame also attends the 15 before it), stream4, single.
        Settings: config/depth_pro2.yaml (device, crop, range), config/depthimage_to_laserscan.yaml (the scan). Output:
          /depth_pro2/depth        32FC1, metres along the optical axis, the camera image's header
          /depth_pro2/camera_info  its camera_info (height less crop_bottom)
@@ -29,9 +29,10 @@
   <arg name="check_transport" value="$(eval {'raw': 1, 'compressed': 1}[transport])" />  <!-- stops on a typo -->
   <arg name="scan_frame" default="camera_$(arg camera)_frame" />  <!-- the camera's x-forward, z-up frame -->
   <arg name="config" default="$(find depth_pro2_ros)/config/depth_pro2.yaml" />
+  <arg name="model" default="s" />          <!-- s (24 M parameters, in git) | b (97 M: exported and copied by hand) -->
   <arg name="variant" default="stream16" />  <!-- stream16 | stream4 | single -->
-  <arg name="models" default="$(find depth_pro2_ros)/../../../models" />  <!-- <repository>/models -->
-  <arg name="onnx" default="$(arg models)/depthpro2-b_480x640_$(arg variant).onnx" />
+  <arg name="models_dir" default="$(find depth_pro2_ros)/../../../models" />  <!-- <repository>/models -->
+  <arg name="onnx" default="$(arg models_dir)/depthpro2-$(arg model)_480x640_$(arg variant).onnx" />
   <arg name="scan" default="true" />    <!-- true: /depth_pro2/scan (needs ros-noetic-depthimage-to-laserscan) -->
   <arg name="scan_config" default="$(find depth_pro2_ros)/config/depthimage_to_laserscan.yaml" />
   <arg name="cloud" default="false" />  <!-- true: /depth_pro2/points (needs ros-noetic-depth-image-proc) -->

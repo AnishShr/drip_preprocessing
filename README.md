@@ -3,7 +3,7 @@
 Camera preprocessing for DRIP on the Clearpath Jackal, from one monocular camera:
 
 1. A RealSense D435i raw image goes into
-   [Depth Pro 2](https://github.com/apple-aiml-research/ml-depth-pro-2) (Apple, November 2026, `depthpro2-b`).
+   [Depth Pro 2](https://github.com/apple-aiml-research/ml-depth-pro-2) (Apple, November 2026, the small model `depthpro2-s`).
 2. Depth Pro 2 gives a metric depth image (`/depth_pro2/depth`).
 3. `depthimage_to_laserscan` turns that into a LaserScan (`/depth_pro2/scan`).
 
@@ -22,9 +22,11 @@ and no Python packages.
 **ONNX Runtime's CUDA provider** needs the CUDA 12 runtime libraries and cuDNN 9 on the library path; `setup_workspace.py
 check` lists any it can't find. Without them, `device: cpu` works but takes about a second per frame.
 
-**The ONNX files** are made once on another machine (the export laptop) by `export/export_onnx.py`, from Apple's
-PyTorch model, and copied into `models/`. They are not in git: the weights are under Apple's research-only model
-licence (non-commercial research), and each file is about 370 MB.
+**The ONNX files** are in git, in `models/`: `depthpro2-s` (24 M parameters), 94 MiB per file, under GitHub's 100 MiB
+limit. They were made by `export/export_onnx.py` from Apple's PyTorch model. They are Model Derivatives under Apple's
+research-only licence (non-commercial research): `models/LICENSE_MODEL` and `models/README.md` go with them.
+`depthpro2-b` (97 M parameters) is too big for GitHub, at about 370 MiB per file. Export it with the same script and
+copy it by hand; `.gitignore` keeps it out of git.
 
 ## Layout
 
@@ -36,7 +38,8 @@ licence (non-commercial research), and each file is about 370 MB.
 - `setup.yaml` + `setup_workspace.py`: `check | onnxruntime | build | model`, `--dry-run` (the Jackal laptop).
 - `export/`: `export_onnx.py` + `export.yaml` + `requirements.txt`, run on the export laptop
   (`source | export | verify`).
-- Not in git: `models/` (the ONNX files), `onnxruntime-linux-x64-gpu-1.22.0/`, the catkin `build/` and `devel/`
+- `models/`: the depthpro2-s ONNX files, `LICENSE_MODEL` and `README.md`.
+- Not in git: B ONNX files, `onnxruntime-linux-x64-gpu-1.22.0/`, the catkin `build/` and `devel/`
   folders, and `export/venv/` and `export/ml-depth-pro-2/`.
 
 ## Install (once, on the Jackal laptop)
@@ -46,7 +49,6 @@ git clone git@github.com:AnishShr/drip_preprocessing.git ~/drip_preprocessing &&
 ./setup_workspace.py --config setup.yaml check            # Ubuntu 20.04, Noetic, apt packages, NVIDIA driver
 sudo apt install <what check lists>
 ./setup_workspace.py --config setup.yaml onnxruntime build
-mkdir -p models && scp <export laptop>:drip_preprocessing/models/*.onnx models/   # the ONNX files (Export, below)
 ./setup_workspace.py --config setup.yaml model            # loads each model, runs two frames of zeros, prints the time
 ```
 
@@ -75,7 +77,9 @@ venv/bin/python export_onnx.py --config export.yaml        # source, export, ver
 
 - **`source`** checks out Apple's repository at the pinned commit (`aa389cb`) into `ml-depth-pro-2/`. Its
   `demo/export/stream.py` is the streaming step that the stream variants wrap.
-- **`export`** writes `models/depthpro2-b_480x640_<variant>.onnx`. There are three variants:
+- **`export`** writes `models/depthpro2-<b|s>_480x640_<variant>.onnx` for each model in `models` (B: 97 M
+  parameters; S: 24 M, faster and with less GPU memory). A file already there is kept unless `overwrite: true`.
+  There are three variants per model:
   - `stream16`: each frame also attends the 15 before it (Depth Pro 2's unbuffered mode).
   - `stream4`: the same over 4 frames.
   - `single`: one frame alone.
@@ -91,11 +95,14 @@ The ONNX graph:
 
 Exported and verified on 2026-12-01 (torch 2.15 CPU, ONNX Runtime 1.22) on `vio_test_2.bag` infra1, from 30 s:
 
-| variant | relative difference to PyTorch, worst frame's 99th percentile | CPU time per frame (PyTorch / ONNX Runtime) |
+| model, variant | relative difference to PyTorch, worst frame's 99th percentile | CPU time per frame (PyTorch / ONNX Runtime) |
 |---|---|---|
-| `single` | 6.4e-6 | 590 / 570 ms |
-| `stream16` | 7.6e-6 | 860 / 1330 ms |
-| `stream4` | 4.3e-6 | 700 / 800 ms |
+| B `single` | 6.4e-6 | 620 / 570 ms |
+| B `stream16` | 7.6e-6 | 850 / 1320 ms |
+| B `stream4` | 4.3e-6 | 700 / 790 ms |
+| S `single` | 1.5e-5 | 310 / 270 ms |
+| S `stream16` | 1.3e-5 | 450 / 630 ms |
+| S `stream4` | 1.1e-5 | 320 / 340 ms |
 
 ## Input topics
 
@@ -180,8 +187,9 @@ roslaunch depth_pro2_ros bag.launch bag:=$HOME/bags/vio_test_2.bag rate:=0.5 rvi
 | `rviz` | `true` | rviz with `rviz/view.rviz` |
 | `scan` | `true` | `/depth_pro2/scan` |
 | `cloud` | `false` | `/depth_pro2/points` (`ros-noetic-depth-image-proc`) |
-| `variant` | `stream16` | `stream16` · `stream4` · `single`: `models/depthpro2-b_480x640_<variant>.onnx` |
-| `onnx` | from `variant` | another ONNX file |
+| `model` | `s` | `s` (in git) · `b` (exported and copied by hand): `models/depthpro2-<model>_480x640_<variant>.onnx` |
+| `variant` | `stream16` | `stream16` · `stream4` · `single` |
+| `onnx` | from `model`, `variant` | another ONNX file |
 | `config`, `scan_config` | `config/depth_pro2.yaml`, `config/depthimage_to_laserscan.yaml` | the settings |
 
 **Infrared bags.** The node copies the greyscale image into three channels, but Depth Pro 2 was trained on colour. So
@@ -209,7 +217,7 @@ roslaunch depth_pro2_ros depth_pro2.launch            # [camera:=infra1] [image:
 
 The arguments are the same as on bags, without `bag`, `rate` and `delay`. Here `camera` defaults to `color` and `rviz`
 to `false`. The node works on the newest frame and skips those that arrive while the model is busy. If `stream16` is
-too slow, try `variant:=stream4` or `variant:=single`. LET-VINS (`let_device: cuda`) shares the GPU when both run.
+too slow, try `variant:=stream4`, then `variant:=single`. LET-VINS (`let_device: cuda`) shares the GPU when both run.
 
 ## Outputs
 
@@ -253,7 +261,7 @@ Two limits:
 | `max_depth` | metres; farther (and the sky) → +inf |
 | `log_period` | seconds between timing lines |
 
-The model file and the input topics are launch arguments (`variant`/`onnx`, `camera`, `image`, `camera_info`,
+The model file and the input topics are launch arguments (`model`/`variant`/`onnx`, `camera`, `image`, `camera_info`,
 `transport`).
 
 `config/depthimage_to_laserscan.yaml` holds `scan_height`, `scan_time`, `range_min` and `range_max`. The launch sets
