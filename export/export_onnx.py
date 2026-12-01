@@ -5,7 +5,7 @@
            (Apple's streaming step, which the stream variants wrap); export and verify import both from it
   export   one ONNX file per model and variant into out_dir (a file already there is kept unless overwrite): single (one frame per call) or a stream of window frames
            (Depth Pro 2's unbuffered mode, its caches as inputs and outputs)
-  verify   ONNX Runtime vs PyTorch (both float32 on the CPU) on consecutive frames of a ROS 1 bag
+  verify   ONNX Runtime (CPU) vs PyTorch (float32, on the export device) on consecutive frames of a ROS 1 bag
 
   venv/bin/python export_onnx.py --config export.yaml [--dry-run] [source|export|verify ...]   (no step: all, in order)
 
@@ -40,12 +40,14 @@ def fail(msg):
 def load_config(path):
     with open(path) as f:
         cfg = yaml.safe_load(f)
-    keys = ("source", "models", "height", "width", "opset", "out_dir", "overwrite", "variants", "verify")
+    keys = ("source", "models", "device", "height", "width", "opset", "out_dir", "overwrite", "variants", "verify")
     missing = [k for k in keys if k not in cfg]
     if missing:
         fail(f"{path}: missing keys {missing}")
     if not cfg["models"] or any(m not in MODELS for m in cfg["models"]):
         fail(f"{path}: models must list some of {', '.join(MODELS)}, got {cfg['models']}")
+    if cfg["device"] not in ("auto", "cuda", "cpu"):
+        fail(f"{path}: device must be auto, cuda or cpu, got {cfg['device']!r}")
     if not isinstance(cfg["overwrite"], bool):
         fail(f"{path}: overwrite must be true or false")
     for v in cfg["variants"]:
@@ -102,15 +104,41 @@ def onnx_path(cfg, variant):
 
 
 # --------------------------------------------------------------------------------------------------------- models
+_DEVICE = []
+
+
+def torch_device(cfg):
+    """The device the PyTorch model runs on: the GPU when device is auto and torch sees one, else the CPU.
+
+    On the GPU, TF32 is switched off: the model runs in exact float32, like ONNX Runtime on the CPU in verify.
+    """
+    import torch
+
+    if not _DEVICE:
+        gpu = torch.cuda.is_available()
+        if cfg["device"] == "cuda" and not gpu:
+            fail(f"device: cuda, but torch {torch.__version__} sees no CUDA GPU (a CPU-only torch, or the driver)")
+        device = "cuda" if cfg["device"] == "cuda" or (cfg["device"] == "auto" and gpu) else "cpu"
+        if device == "cuda":
+            torch.backends.cuda.matmul.allow_tf32 = False
+            torch.backends.cudnn.allow_tf32 = False
+            log(f"PyTorch on the GPU: {torch.cuda.get_device_name()} (torch {torch.__version__}, float32, TF32 off)")
+        else:
+            log(f"PyTorch on the CPU (torch {torch.__version__}"
+                + (", no CUDA GPU seen)" if cfg["device"] == "auto" else ")"))
+        _DEVICE.append(device)
+    return _DEVICE[0]
+
+
 def load_model(cfg):
-    """Depth Pro 2 in float32 on the CPU, without the focal-length estimator (fx comes from camera_info)."""
+    """Depth Pro 2 in float32 on torch_device, without the focal-length estimator (fx comes from camera_info)."""
     import dataclasses
 
     import torch
     from depth_pro_2 import PRESETS, create_model_and_transforms
 
     preset = dataclasses.replace(PRESETS[cfg["model"]], fov_checkpoint_uri=None)
-    return create_model_and_transforms(preset, device="cpu", precision=torch.float32)
+    return create_model_and_transforms(preset, device=torch_device(cfg), precision=torch.float32)
 
 
 def wrappers():
@@ -179,11 +207,12 @@ def build(cfg, variant, model):
 
     SingleFrame, StreamStep = wrappers()
     h, w = cfg["height"], cfg["width"]
-    image = torch.zeros((1, h, w, 3), dtype=torch.uint8)
+    device = next(model.parameters()).device
+    image = torch.zeros((1, h, w, 3), dtype=torch.uint8, device=device)
     if variant["window"] == 1:
         return SingleFrame(model, h, w).eval(), (image,), ["image"], ["inverse_depth"]
     step = StreamStep(model, variant["window"], h, w).eval()
-    caches = tuple(torch.zeros(step.cache_shapes[n]) for n in step.cache_names)
+    caches = tuple(torch.zeros(step.cache_shapes[n], device=device) for n in step.cache_names)
     return (step, (image, *caches), ["image", *step.cache_names],
             ["inverse_depth", *(n + "_out" for n in step.cache_names)])
 
@@ -308,7 +337,7 @@ def verify(cfg, dry):
             with torch.no_grad():
                 x = transform(frame)
                 pred = stream.step(x)[0] if stream is not None else model.infer(x)
-            ref = pred["inverse_depth"].numpy()
+            ref = pred["inverse_depth"].cpu().numpy()
             t_pt += time.perf_counter() - start
             start = time.perf_counter()
             outs = sess.run(None, {"image": frame[None], **caches})
@@ -321,7 +350,7 @@ def verify(cfg, dry):
             worst = max(worst, p99)
         n = len(frames)
         log(f"{cfg['model']} {variant['name']}: relative difference p99 per frame max {max(p99s):.2e} (last {p99s[-1]:.2e}); "
-            f"CPU {1e3 * t_pt / n:.0f} ms/frame PyTorch, {1e3 * t_ort / n:.0f} ms/frame ONNX Runtime; "
+            f"PyTorch ({torch_device(cfg)}) {1e3 * t_pt / n:.0f} ms/frame, ONNX Runtime (cpu) {1e3 * t_ort / n:.0f} ms/frame; "
             f"inputs {len(names)}")
     if worst > v["tolerance"]:
         fail(f"{cfg['model']}: the ONNX files differ from PyTorch by up to {worst:.2e} (tolerance {v['tolerance']:.0e})")

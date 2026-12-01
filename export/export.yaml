@@ -13,6 +13,8 @@ source:
 models:                     # each exported in every variant: depthpro2-s | depthpro2-b | depthpro2-l | depthpro2-h
   - depthpro2-s             # 24 M parameters, 94 MiB per file: in git (models/)
 # depthpro2-b (97 M, ~370 MiB per file) is over GitHub's 100 MiB file limit: export it here only to copy it by hand
+device: auto                # the PyTorch model (export, verify): auto = the GPU when torch sees one (TF32 off),
+                            # else the CPU | cuda | cpu
 height: 480                 # the image the node feeds: rows after crop_bottom (a multiple of 32: no padding)
 width: 640
 opset: 18
@@ -29,7 +31,7 @@ variants:
   - name: stream4           # the same over 4 frames (Apple's real-time demo setting): less GPU memory and time
     window: 4
 
-# verify: ONNX Runtime (CPU) vs PyTorch (float32, CPU) on consecutive real frames; streams run frame by frame
+# verify: ONNX Runtime (CPU) vs PyTorch (float32, on device) on consecutive real frames; streams run frame by frame
 verify:
   bag: /home/anish/jackal_melodic_docker/data/bags/vio_test_2.bag
   topic: /camera/infra1/image_rect_raw   # mono8, copied into three channels as the node does

@@ -1,7 +1,7 @@
-# The export environment on this laptop only (not the Jackal laptop): Depth Pro 2 in PyTorch -> ONNX, and the check
-# of the ONNX files against PyTorch with ONNX Runtime. Install torch and torchvision first, together, from PyTorch's CPU
-# index (a torchvision built for another torch fails with "operator torchvision::nms does not exist"):
-#   python3 -m venv venv && venv/bin/pip install torch torchvision --index-url https://download.pytorch.org/whl/cpu
+# The export environment (export_onnx.py), not the Jackal laptop's: Depth Pro 2 in PyTorch -> ONNX, and the check of
+# the ONNX files against PyTorch with ONNX Runtime. First torch and torchvision, together from PyTorch's CUDA index
+# (the export runs on the GPU when torch sees one; https://download.pytorch.org/whl/cpu for a machine without one):
+#   python3 -m venv venv && venv/bin/pip install torch torchvision --index-url https://download.pytorch.org/whl/cu128
 #   venv/bin/pip install -r requirements.txt
 # Depth Pro 2, pinned at the commit read (2026-11-19)
 depth_pro_2 @ git+https://github.com/apple-aiml-research/ml-depth-pro-2@aa389cbb0b74341664ed663a0966c859905cd6c0

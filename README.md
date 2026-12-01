@@ -62,15 +62,21 @@ The steps:
 
 `--dry-run` prints the commands without running them.
 
-## Export (once, on the export laptop)
+## Export (on the export laptop only, not the Jackal)
 
-Depth Pro 2 is a PyTorch model, so the export needs torch. It runs on any machine with Python ≥ 3.11 and internet,
-on the CPU. torch and torchvision are installed together from PyTorch's CPU index; a torchvision built for another
-torch fails with `operator torchvision::nms does not exist`.
+**The Jackal laptop uses the ONNX files in `models/`, from git** (`depthpro2-s`: `single`, `stream4`, `stream16`). It
+never exports and needs no torch, no PyTorch checkpoints and no Python environment: `git pull` brings the models.
+Export again only for a new file (another image size, window or model), on the export laptop, then commit the new
+ONNX file to `models/` (if it is under GitHub's 100 MiB limit).
+
+Depth Pro 2 is a PyTorch model, so the export needs torch, with Python ≥ 3.11 and internet. It runs the PyTorch model on
+the GPU when torch sees one (`device: auto` in `export.yaml`), in float32 with TF32 off, and on the CPU otherwise.
+Install torch and torchvision together, from PyTorch's CUDA index (`cu128` covers RTX 30xx to 50xx), or from
+`https://download.pytorch.org/whl/cpu` on a machine without an NVIDIA GPU:
 
 ```bash
 cd ~/drip_preprocessing/export
-python3 -m venv venv && venv/bin/pip install torch torchvision --index-url https://download.pytorch.org/whl/cpu
+python3 -m venv venv && venv/bin/pip install torch torchvision --index-url https://download.pytorch.org/whl/cu128
 venv/bin/pip install -r requirements.txt
 venv/bin/python export_onnx.py --config export.yaml        # source, export, verify
 ```
@@ -83,7 +89,8 @@ venv/bin/python export_onnx.py --config export.yaml        # source, export, ver
   - `stream16`: each frame also attends the 15 before it (Depth Pro 2's unbuffered mode).
   - `stream4`: the same over 4 frames.
   - `single`: one frame alone.
-- **`verify`** compares ONNX Runtime with PyTorch on 20 consecutive frames of a bag.
+- **`verify`** compares ONNX Runtime (on the CPU) with PyTorch (on the export device) on 20 consecutive frames of
+  a bag.
 
 The ONNX graph:
 - **Input:** `image`, uint8 (1, 480, 640, 3) RGB, normalised inside.
@@ -93,16 +100,14 @@ The ONNX graph:
 - **One size per file.** Another image size (or `crop_bottom`) needs its own export: `height` and `width` in
   `export.yaml`.
 
-Exported and verified on 2026-12-01 (torch 2.15 CPU, ONNX Runtime 1.22) on `vio_test_2.bag` infra1, from 30 s:
+The S files in `models/` were exported and verified on 2026-12-01 on the GPU (RTX 5060 laptop, torch 2.11+cu128,
+float32, TF32 off; ONNX Runtime 1.22 on the CPU). The check ran on `vio_test_2.bag` infra1, from 30 s:
 
-| model, variant | relative difference to PyTorch, worst frame's 99th percentile | CPU time per frame (PyTorch / ONNX Runtime) |
+| variant | relative difference to PyTorch, worst frame's 99th percentile | time per frame (PyTorch on the GPU / ONNX Runtime on the CPU) |
 |---|---|---|
-| B `single` | 6.4e-6 | 620 / 570 ms |
-| B `stream16` | 7.6e-6 | 850 / 1320 ms |
-| B `stream4` | 4.3e-6 | 700 / 790 ms |
-| S `single` | 1.5e-5 | 310 / 270 ms |
-| S `stream16` | 1.3e-5 | 450 / 630 ms |
-| S `stream4` | 1.1e-5 | 320 / 340 ms |
+| `single` | 3.1e-5 | 32 / 231 ms |
+| `stream16` | 2.1e-5 | 42 / 581 ms |
+| `stream4` | 1.9e-5 | 30 / 342 ms |
 
 ## Input topics
 
